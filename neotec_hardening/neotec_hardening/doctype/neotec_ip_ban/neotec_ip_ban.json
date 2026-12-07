@@ -1,0 +1,101 @@
+{
+ "doctype": "DocType",
+ "name": "Neotec IP Ban",
+ "module": "Neotec Hardening",
+ "custom": 0,
+ "engine": "InnoDB",
+ "istable": 0,
+ "issingle": 0,
+ "track_changes": 0,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "field_order": [
+  "ip_or_cidr",
+  "enabled",
+  "source",
+  "expires_on",
+  "cb1",
+  "reason",
+  "hits",
+  "last_hit"
+ ],
+ "fields": [
+  {
+   "fieldname": "ip_or_cidr",
+   "fieldtype": "Data",
+   "label": "IP or CIDR",
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Source",
+   "options": "Manual\nAuto",
+   "default": "Manual",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "expires_on",
+   "fieldtype": "Datetime",
+   "label": "Expires On",
+   "in_list_view": 1,
+   "description": "Empty = permanent"
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason"
+  },
+  {
+   "fieldname": "hits",
+   "fieldtype": "Int",
+   "label": "Blocked Request Batches",
+   "read_only": 1,
+   "description": "Incremented at most once per 10 minutes"
+  },
+  {
+   "fieldname": "last_hit",
+   "fieldtype": "Datetime",
+   "label": "Last Hit",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "permlevel": 0
+  }
+ ],
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "creation": "2026-12-06 15:30:00.000000",
+ "modified": "2026-12-06 15:30:00.000000",
+ "docstatus": 0,
+ "idx": 0,
+ "states": [],
+ "links": [],
+ "actions": [],
+ "autoname": "hash",
+ "title_field": "ip_or_cidr"
+}

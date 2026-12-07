@@ -1,0 +1,309 @@
+{
+ "doctype": "DocType",
+ "name": "Neotec Login Event",
+ "module": "Neotec Hardening",
+ "custom": 0,
+ "engine": "InnoDB",
+ "istable": 0,
+ "issingle": 0,
+ "track_changes": 0,
+ "sort_field": "event_time",
+ "sort_order": "DESC",
+ "field_order": [
+  "event",
+  "event_time",
+  "user",
+  "login_method",
+  "reason",
+  "risk_flags",
+  "risk_score",
+  "cb1",
+  "ip",
+  "ip_source",
+  "two_factor",
+  "session_ref",
+  "impersonated_by",
+  "sec_geo",
+  "country_code",
+  "country",
+  "region",
+  "city",
+  "cb2",
+  "latitude",
+  "longitude",
+  "asn",
+  "network_org",
+  "geo_provider",
+  "sec_dev",
+  "browser",
+  "browser_version",
+  "os",
+  "os_version",
+  "cb3",
+  "device_type",
+  "device_key",
+  "accept_language",
+  "referer",
+  "sec_raw",
+  "user_agent",
+  "network_meta"
+ ],
+ "fields": [
+  {
+   "fieldname": "event",
+   "fieldtype": "Select",
+   "label": "Event",
+   "options": "Login Success\nLogin Failed\nLogin Blocked\nWould Block\nLogout",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "event_time",
+   "fieldtype": "Datetime",
+   "label": "Time",
+   "in_list_view": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "user",
+   "fieldtype": "Data",
+   "label": "User",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "login_method",
+   "fieldtype": "Data",
+   "label": "Method",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "risk_flags",
+   "fieldtype": "Data",
+   "label": "Risk Flags",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "risk_score",
+   "fieldtype": "Int",
+   "label": "Risk Score",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "ip",
+   "fieldtype": "Data",
+   "label": "IP",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "ip_source",
+   "fieldtype": "Data",
+   "label": "IP Source",
+   "read_only": 1
+  },
+  {
+   "fieldname": "two_factor",
+   "fieldtype": "Check",
+   "label": "2FA Used",
+   "read_only": 1
+  },
+  {
+   "fieldname": "session_ref",
+   "fieldtype": "Data",
+   "label": "Session Ref",
+   "read_only": 1,
+   "description": "First 16 hex of SHA-256 of the session id"
+  },
+  {
+   "fieldname": "impersonated_by",
+   "fieldtype": "Data",
+   "label": "Impersonated By",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_geo",
+   "fieldtype": "Section Break",
+   "label": "Geography"
+  },
+  {
+   "fieldname": "country_code",
+   "fieldtype": "Data",
+   "label": "Country Code",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1,
+   "length": 8
+  },
+  {
+   "fieldname": "country",
+   "fieldtype": "Data",
+   "label": "Country",
+   "read_only": 1
+  },
+  {
+   "fieldname": "region",
+   "fieldtype": "Data",
+   "label": "Region",
+   "read_only": 1
+  },
+  {
+   "fieldname": "city",
+   "fieldtype": "Data",
+   "label": "City",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "latitude",
+   "fieldtype": "Float",
+   "label": "Latitude",
+   "read_only": 1,
+   "precision": "4"
+  },
+  {
+   "fieldname": "longitude",
+   "fieldtype": "Float",
+   "label": "Longitude",
+   "read_only": 1,
+   "precision": "4"
+  },
+  {
+   "fieldname": "asn",
+   "fieldtype": "Data",
+   "label": "ASN",
+   "read_only": 1
+  },
+  {
+   "fieldname": "network_org",
+   "fieldtype": "Data",
+   "label": "Network / ISP",
+   "read_only": 1
+  },
+  {
+   "fieldname": "geo_provider",
+   "fieldtype": "Data",
+   "label": "Geo Provider",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_dev",
+   "fieldtype": "Section Break",
+   "label": "Device"
+  },
+  {
+   "fieldname": "browser",
+   "fieldtype": "Data",
+   "label": "Browser",
+   "read_only": 1
+  },
+  {
+   "fieldname": "browser_version",
+   "fieldtype": "Data",
+   "label": "Browser Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "os",
+   "fieldtype": "Data",
+   "label": "OS",
+   "read_only": 1
+  },
+  {
+   "fieldname": "os_version",
+   "fieldtype": "Data",
+   "label": "OS Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "device_type",
+   "fieldtype": "Data",
+   "label": "Device Type",
+   "read_only": 1
+  },
+  {
+   "fieldname": "device_key",
+   "fieldtype": "Data",
+   "label": "Device Key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accept_language",
+   "fieldtype": "Data",
+   "label": "Accept-Language",
+   "read_only": 1
+  },
+  {
+   "fieldname": "referer",
+   "fieldtype": "Small Text",
+   "label": "Referer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_raw",
+   "fieldtype": "Section Break",
+   "label": "Raw"
+  },
+  {
+   "fieldname": "user_agent",
+   "fieldtype": "Small Text",
+   "label": "User Agent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "network_meta",
+   "fieldtype": "Code",
+   "label": "Network Headers",
+   "options": "JSON",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "delete": 1,
+   "permlevel": 0
+  }
+ ],
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "creation": "2026-12-06 15:30:00.000000",
+ "modified": "2026-12-06 15:30:00.000000",
+ "docstatus": 0,
+ "idx": 0,
+ "states": [],
+ "links": [],
+ "actions": [],
+ "autoname": "hash",
+ "in_create": 1,
+ "title_field": "user"
+}

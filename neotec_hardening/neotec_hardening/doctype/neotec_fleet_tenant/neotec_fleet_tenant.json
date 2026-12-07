@@ -1,0 +1,211 @@
+{
+ "doctype": "DocType",
+ "name": "Neotec Fleet Tenant",
+ "module": "Neotec Hardening",
+ "custom": 0,
+ "engine": "InnoDB",
+ "istable": 0,
+ "issingle": 0,
+ "track_changes": 0,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "field_order": [
+  "tenant_name",
+  "site_url",
+  "enabled",
+  "fleet_key",
+  "cb1",
+  "pull_status",
+  "last_pull",
+  "last_error",
+  "app_version",
+  "frappe_version",
+  "sec_s",
+  "pass_count",
+  "fail_count",
+  "warn_count",
+  "edge_count",
+  "cb2",
+  "logins_24h",
+  "failed_logins_24h",
+  "blocked_24h",
+  "open_alerts",
+  "high_alerts",
+  "active_bans",
+  "sec_p",
+  "payload"
+ ],
+ "fields": [
+  {
+   "fieldname": "tenant_name",
+   "fieldtype": "Data",
+   "label": "Tenant",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "site_url",
+   "fieldtype": "Data",
+   "label": "Site URL",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "https://tenant.example.com"
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "default": "1"
+  },
+  {
+   "fieldname": "fleet_key",
+   "fieldtype": "Password",
+   "label": "Fleet Key (override)",
+   "description": "Leave empty to use site_config neotec_fleet_key"
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "pull_status",
+   "fieldtype": "Select",
+   "label": "Pull Status",
+   "options": "\nOK\nError",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_pull",
+   "fieldtype": "Datetime",
+   "label": "Last Pull",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Last Error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "app_version",
+   "fieldtype": "Data",
+   "label": "App Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "frappe_version",
+   "fieldtype": "Data",
+   "label": "Frappe Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_s",
+   "fieldtype": "Section Break",
+   "label": "Status"
+  },
+  {
+   "fieldname": "pass_count",
+   "fieldtype": "Int",
+   "label": "PASS",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "fail_count",
+   "fieldtype": "Int",
+   "label": "FAIL",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "warn_count",
+   "fieldtype": "Int",
+   "label": "WARN",
+   "read_only": 1
+  },
+  {
+   "fieldname": "edge_count",
+   "fieldtype": "Int",
+   "label": "EDGE",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "logins_24h",
+   "fieldtype": "Int",
+   "label": "Sign-ins 24h",
+   "read_only": 1
+  },
+  {
+   "fieldname": "failed_logins_24h",
+   "fieldtype": "Int",
+   "label": "Failed 24h",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "blocked_24h",
+   "fieldtype": "Int",
+   "label": "Blocked 24h",
+   "read_only": 1
+  },
+  {
+   "fieldname": "open_alerts",
+   "fieldtype": "Int",
+   "label": "Open Alerts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "high_alerts",
+   "fieldtype": "Int",
+   "label": "High Alerts",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "active_bans",
+   "fieldtype": "Int",
+   "label": "Active Bans",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_p",
+   "fieldtype": "Section Break",
+   "label": "Last Payload"
+  },
+  {
+   "fieldname": "payload",
+   "fieldtype": "Code",
+   "label": "Payload",
+   "options": "JSON",
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "permlevel": 0
+  }
+ ],
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "creation": "2026-12-06 15:30:00.000000",
+ "modified": "2026-12-06 15:30:00.000000",
+ "docstatus": 0,
+ "idx": 0,
+ "states": [],
+ "links": [],
+ "actions": [],
+ "autoname": "field:tenant_name",
+ "title_field": "tenant_name"
+}

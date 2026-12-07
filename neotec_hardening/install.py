@@ -1,39 +1,43 @@
-"""Idempotent, code-driven security baseline.
+"""Idempotent, code-driven security baseline for System Settings.
 
-Deliberately NOT implemented as fixture JSON: fixtures overwrite on every
-migrate and would silently revert an operator's deliberate tightening. Each
-rule below states its own comparison policy, so re-running is safe and a
-stricter value set by hand is never downgraded.
+Not fixture JSON: fixtures overwrite on every migrate and would silently revert
+an operator's deliberate tightening. Each rule states its comparison policy, so
+re-running is safe and a stricter value set by hand is never loosened.
 
-Override any target from site_config:
+Changes from 0.1.0
+    * The seeder can no longer fail a Frappe Cloud migrate. Any error is logged
+      to the Error Log and the deploy continues.
+    * minimum_password_score is "at_least" instead of "force".
+    * Every change is written to Neotec Hardening Log, so it can be reviewed
+      and reverted.
 
-    "neotec_baseline": {"allow_consecutive_login_attempts": 3}
-
-Skip the seeder entirely with:
-
-    "neotec_skip_baseline": 1
+site_config:
+    "neotec_baseline": {"allow_consecutive_login_attempts": 3}   override a target
+    "neotec_skip_baseline": 1                                      skip entirely
 """
+
+import json
 
 import frappe
 
 # fieldname -> (target value, policy)
-#   "force"   always set to target
-#   "at_most" keep current if it is already lower and non-zero
+#   "force"    always set to target
+#   "at_most"  keep current if it is already lower and non-zero
 #   "at_least" keep current if it is already higher
 SYSTEM_SETTINGS_BASELINE = {
-	# MUF-WA-001: this is the actual root cause of the verbose API tracebacks.
-	# frappe.utils.response.is_traceback_allowed() reads this field.
-	# Frappe ships it defaulting to 1.
+	# MUF-WA-001: frappe.utils.response reads this to decide whether a
+	# traceback goes back to the client.
 	"allow_error_traceback": (0, "force"),
-	# MUF-WA-004 (credential stuffing half): Frappe's LoginAttemptTracker is
-	# already wired to these two fields, it is simply loose by default (10/60).
+	# MUF-WA-004 (credential stuffing): Frappe's login attempt tracker reads
+	# these two fields.
 	"allow_consecutive_login_attempts": (5, "at_most"),
 	"allow_login_after_fail": (300, "at_least"),
-	# General hardening: guests must not reach the upload handler.
+	# Guests must not reach the upload handler. NOTE: turn this back on if a
+	# public Web Form needs guest attachments.
 	"allow_guests_to_upload_files": (0, "force"),
-	# NCA ECC password posture.
+	# Password posture (NCA ECC 2-2).
 	"enable_password_policy": (1, "force"),
-	"minimum_password_score": ("3", "force"),
+	"minimum_password_score": ("3", "at_least"),
 	"password_reset_limit": (3, "at_most"),
 	"logout_on_password_reset": (1, "force"),
 	"strip_exif_metadata_from_uploaded_images": (1, "force"),
@@ -41,11 +45,27 @@ SYSTEM_SETTINGS_BASELINE = {
 
 
 def after_install():
-	apply_baseline()
+	_safe_apply("after_install")
 
 
 def after_migrate():
-	apply_baseline()
+	_safe_apply("after_migrate")
+
+
+def _safe_apply(trigger):
+	try:
+		apply_baseline(trigger=trigger)
+	except Exception:
+		# A hardening seeder must never block a deploy.
+		frappe.db.rollback()
+		frappe.log_error(title="neotec_hardening: baseline not applied", reference_doctype="System Settings")
+	try:
+		# Fetch / refresh the shared geolocation database in the background.
+		frappe.enqueue(
+			"neotec_hardening.geo.ensure_db", queue="long", timeout=1800, enqueue_after_commit=True
+		)
+	except Exception:
+		pass
 
 
 def _resolve(current, target, policy):
@@ -64,12 +84,13 @@ def _resolve(current, target, policy):
 		return min(current_num, target_num)
 
 	if policy == "at_least":
-		return max(current_num, target_num)
+		best = max(current_num, target_num)
+		return str(best) if isinstance(target, str) else best
 
 	return target
 
 
-def apply_baseline(force=False):
+def apply_baseline(force=False, trigger="manual"):
 	"""Apply the System Settings baseline. Safe to run repeatedly."""
 	if frappe.conf.get("neotec_skip_baseline") and not force:
 		frappe.logger("neotec_hardening").info("baseline skipped via site_config")
@@ -82,7 +103,7 @@ def apply_baseline(force=False):
 	changed = {}
 	for fieldname, (target, policy) in SYSTEM_SETTINGS_BASELINE.items():
 		if not meta.has_field(fieldname):
-			# Field moved doctype in a newer Frappe major; skip rather than crash.
+			# Field renamed or moved in another Frappe major; skip, never crash.
 			continue
 
 		if fieldname in overrides:
@@ -91,7 +112,7 @@ def apply_baseline(force=False):
 		current = settings.get(fieldname)
 		desired = _resolve(current, target, policy)
 
-		if str(current or "") != str(desired):
+		if str(current if current is not None else "") != str(desired):
 			settings.set(fieldname, desired)
 			changed[fieldname] = {"from": current, "to": desired}
 
@@ -99,7 +120,28 @@ def apply_baseline(force=False):
 		settings.flags.ignore_permissions = True
 		settings.flags.ignore_mandatory = True
 		settings.save()
+		write_log("System Settings baseline", trigger, changed)
 		frappe.db.commit()
 
 	frappe.logger("neotec_hardening").info(f"baseline applied: {changed or 'no change'}")
 	return changed
+
+
+def write_log(action, reference, payload):
+	"""Append to Neotec Hardening Log. Silent if the DocType is not synced yet."""
+	try:
+		if not frappe.db.table_exists("Neotec Hardening Log"):
+			return None
+		doc = frappe.get_doc(
+			{
+				"doctype": "Neotec Hardening Log",
+				"action": action,
+				"reference": str(reference or "")[:140],
+				"payload": json.dumps(payload, indent=1, default=str),
+			}
+		)
+		doc.insert(ignore_permissions=True)
+		return doc.name
+	except Exception:
+		frappe.logger("neotec_hardening").warning("could not write hardening log", exc_info=True)
+		return None

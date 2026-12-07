@@ -8,6 +8,7 @@ commit locally or in CI before Frappe Cloud attempts a deploy.
 """
 
 import ast
+import json as _json
 import pathlib
 import re
 import sys
@@ -26,12 +27,33 @@ REQUIRED_FILES = [
 	"neotec_hardening/security.py",
 	"neotec_hardening/install.py",
 	"neotec_hardening/api.py",
+	"neotec_hardening/guard.py",
+	"neotec_hardening/audit.py",
+	"neotec_hardening/tasks.py",
 	"neotec_hardening/neotec_hardening/__init__.py",
+	"neotec_hardening/neotec_hardening/doctype/neotec_guest_method_stat/neotec_guest_method_stat.json",
+	"neotec_hardening/neotec_hardening/doctype/neotec_hardening_log/neotec_hardening_log.json",
+	"neotec_hardening/neotec_hardening/page/neotec_security/neotec_security.json",
+	"neotec_hardening/neotec_hardening/page/neotec_security/neotec_security.js",
+	"tests_offline/test_pure.py",
+	"CHANGELOG.md",
+	"scan_app.py",
+	"neotec_hardening/login_guard.py",
+	"neotec_hardening/geo.py",
+	"neotec_hardening/ua.py",
+	"neotec_hardening/settings.py",
+	"neotec_hardening/alerts.py",
+	"neotec_hardening/fleet.py",
+	"neotec_hardening/codescan.py",
+	"neotec_hardening/evidence.py",
 ]
 
 # hook name -> dotted paths it must resolve to
 REQUIRED_HOOKS = {
-	"before_request": ["neotec_hardening.security.before_request"],
+	"before_request": [
+		"neotec_hardening.security.before_request",
+		"neotec_hardening.guard.before_request",
+	],
 	"after_request": ["neotec_hardening.security.after_request"],
 	"after_install": ["neotec_hardening.install.after_install"],
 	"after_migrate": ["neotec_hardening.install.after_migrate"],
@@ -120,6 +142,14 @@ module_defs = {
 	"neotec_hardening.security": top_level_defs(APP / "security.py"),
 	"neotec_hardening.install": top_level_defs(APP / "install.py"),
 	"neotec_hardening.api": top_level_defs(APP / "api.py"),
+	"neotec_hardening.guard": top_level_defs(APP / "guard.py"),
+	"neotec_hardening.audit": top_level_defs(APP / "audit.py"),
+	"neotec_hardening.tasks": top_level_defs(APP / "tasks.py"),
+	"neotec_hardening.login_guard": top_level_defs(APP / "login_guard.py"),
+	"neotec_hardening.alerts": top_level_defs(APP / "alerts.py"),
+	"neotec_hardening.fleet": top_level_defs(APP / "fleet.py"),
+	"neotec_hardening.geo": top_level_defs(APP / "geo.py"),
+	"neotec_hardening.evidence": top_level_defs(APP / "evidence.py"),
 }
 
 
@@ -150,6 +180,64 @@ if subscribe_key not in overrides:
 	err(f"hooks.py: override_whitelisted_methods must override {subscribe_key}")
 else:
 	resolve(overrides[subscribe_key])
+
+for _freq, targets in (hooks.get("scheduler_events") or {}).items():
+	for t in targets:
+		resolve(t)
+
+for hook in ("before_login", "on_login", "on_session_creation", "on_logout"):
+	for t in hooks.get(hook) or []:
+		resolve(t)
+	if not hooks.get(hook):
+		err(f"hooks.py: {hook} must be registered (login guard)")
+for _dt, events in (hooks.get("doc_events") or {}).items():
+	for _ev, t in events.items():
+		for x in t if isinstance(t, list) else [t]:
+			resolve(x)
+
+# --- 4a. DocType JSON sanity ------------------------------------------------------
+
+dt_root = APP / "neotec_hardening" / "doctype"
+doctype_names = set()
+for jf in sorted(dt_root.glob("*/*.json")):
+	d = _json.loads(jf.read_text(encoding="utf-8"))
+	doctype_names.add(d["name"])
+	if d.get("module") != "Neotec Hardening":
+		err(f"{jf.name}: module must be 'Neotec Hardening'")
+	if jf.parent.name != d["name"].lower().replace(" ", "_"):
+		err(f"{jf}: folder name does not match DocType name {d['name']!r}")
+	names = [f["fieldname"] for f in d["fields"]]
+	if len(names) != len(set(names)):
+		err(f"{jf.name}: duplicate fieldnames")
+	if d.get("field_order") != names:
+		err(f"{jf.name}: field_order out of sync")
+	cls = "".join(w.capitalize() if w.islower() else w for w in d["name"].split(" ")).replace(" ", "")
+	if f"class {cls}(Document)" not in (jf.parent / (jf.parent.name + ".py")).read_text(encoding="utf-8"):
+		err(f"{jf.name}: controller class {cls} missing")
+for jf in sorted(dt_root.glob("*/*.json")):
+	for f in _json.loads(jf.read_text(encoding="utf-8"))["fields"]:
+		if f["fieldtype"] == "Table" and f.get("options") not in doctype_names:
+			err(f"{jf.name}: Table field {f['fieldname']} points at unknown DocType {f.get('options')!r}")
+
+# --- 4b. regressions fixed in 0.2.0 must stay fixed ----------------------------
+sec_consts = literal_assignments(load_module_ast(APP / "security.py"))
+if any("download_multi_pdf" in p for p in sec_consts.get("DEFAULT_BLOCKED_PATHS", ())):
+	err("security.py: do not block download_multi_pdf by default (breaks bulk print for signed-in users)")
+if "Cross-Origin-Opener-Policy" in sec_consts.get("STATIC_HEADERS", {}):
+	err("security.py: COOP must stay opt-in (neotec_coop) - it can break OAuth pop-ups")
+if "/desk" not in sec_consts.get("DESK_PREFIXES", ()):
+	err("security.py: DESK_PREFIXES must include /desk (Frappe v16)")
+if "_safe_apply" not in top_level_defs(APP / "install.py"):
+	err("install.py: after_migrate must go through _safe_apply so a seeder error never fails a deploy")
+
+# every whitelisted endpoint in api.py except csrf_probe must call _only_sm()
+api_tree = load_module_ast(APP / "api.py")
+for node in api_tree.body:
+	if isinstance(node, ast.FunctionDef) and any("whitelist" in ast.unparse(d) for d in node.decorator_list):
+		if node.name == "csrf_probe":
+			continue
+		if "_only_sm()" not in ast.unparse(node):
+			err(f"api.py: whitelisted {node.name}() must call _only_sm()")
 
 # --- 5. no fixture JSON (house rule: code-driven seeders only) ---------------
 fixtures_dir = APP / "fixtures"

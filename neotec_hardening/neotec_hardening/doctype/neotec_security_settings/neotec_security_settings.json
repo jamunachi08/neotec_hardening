@@ -1,0 +1,332 @@
+{
+ "doctype": "DocType",
+ "name": "Neotec Security Settings",
+ "module": "Neotec Hardening",
+ "custom": 0,
+ "engine": "InnoDB",
+ "istable": 0,
+ "issingle": 1,
+ "track_changes": 0,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "field_order": [
+  "sec_guard",
+  "login_guard_mode",
+  "log_login_events",
+  "apply_bans_to_sessions",
+  "cb_g1",
+  "allowed_countries",
+  "denied_countries",
+  "unknown_country_action",
+  "sec_roles",
+  "privileged_roles",
+  "role_policies",
+  "sec_spray",
+  "spray_failures",
+  "spray_distinct_users",
+  "cb_s1",
+  "spray_window_minutes",
+  "auto_ban_hours",
+  "impossible_travel_kmh",
+  "sec_geo",
+  "geo_provider",
+  "client_ip_source",
+  "maxmind_license_key",
+  "ipinfo_token",
+  "cb_geo",
+  "mmdb_city_path",
+  "mmdb_asn_path",
+  "geo_db_status",
+  "sec_alerts",
+  "alert_recipients",
+  "alert_min_severity",
+  "notify_system_managers",
+  "cb_a1",
+  "failed_login_burst",
+  "throttle_spike",
+  "export_threshold",
+  "sec_ret",
+  "login_event_retention_days",
+  "alert_retention_days",
+  "cb_r1",
+  "evidence_monthly",
+  "evidence_recipients",
+  "sec_fleet",
+  "fleet_role"
+ ],
+ "fields": [
+  {
+   "fieldname": "sec_guard",
+   "fieldtype": "Section Break",
+   "label": "Login Guard"
+  },
+  {
+   "fieldname": "login_guard_mode",
+   "fieldtype": "Select",
+   "label": "Login Guard Mode",
+   "options": "Off\nMonitor\nEnforce",
+   "default": "Monitor",
+   "description": "Monitor logs and alerts without blocking. Emergency override from Frappe Cloud Site Config: \"neotec_login_guard_mode\": \"monitor\"."
+  },
+  {
+   "fieldname": "log_login_events",
+   "fieldtype": "Check",
+   "label": "Log Login Events",
+   "default": "1"
+  },
+  {
+   "fieldname": "apply_bans_to_sessions",
+   "fieldtype": "Check",
+   "label": "Apply IP Bans to Signed-in Users",
+   "default": "0",
+   "description": "Off: bans stop sign-in and guest requests only."
+  },
+  {
+   "fieldname": "cb_g1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "allowed_countries",
+   "fieldtype": "Small Text",
+   "label": "Allowed Countries (everyone)",
+   "description": "ISO 3166 two-letter codes separated by commas, e.g. SA, AE, BH, KW, OM, QA. Empty = no restriction."
+  },
+  {
+   "fieldname": "denied_countries",
+   "fieldtype": "Small Text",
+   "label": "Blocked Countries (everyone)",
+   "description": "ISO codes, comma separated."
+  },
+  {
+   "fieldname": "unknown_country_action",
+   "fieldtype": "Select",
+   "label": "When Country Is Unknown",
+   "options": "Allow\nBlock",
+   "default": "Allow",
+   "description": "Applies only when an allowed/blocked country list is set. Private IPs and failed lookups count as unknown."
+  },
+  {
+   "fieldname": "sec_roles",
+   "fieldtype": "Section Break",
+   "label": "Role Rules"
+  },
+  {
+   "fieldname": "privileged_roles",
+   "fieldtype": "Small Text",
+   "label": "Privileged Roles",
+   "default": "System Manager\nAdministrator",
+   "description": "One per line. Unusual sign-ins for these roles raise High alerts."
+  },
+  {
+   "fieldname": "role_policies",
+   "fieldtype": "Table",
+   "label": "Role Login Policies",
+   "options": "Neotec Role Login Policy"
+  },
+  {
+   "fieldname": "sec_spray",
+   "fieldtype": "Section Break",
+   "label": "Password Spraying and Travel"
+  },
+  {
+   "fieldname": "spray_failures",
+   "fieldtype": "Int",
+   "label": "Failures per IP before Ban",
+   "default": "20"
+  },
+  {
+   "fieldname": "spray_distinct_users",
+   "fieldtype": "Int",
+   "label": "Distinct Usernames per IP before Ban",
+   "default": "5"
+  },
+  {
+   "fieldname": "cb_s1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "spray_window_minutes",
+   "fieldtype": "Int",
+   "label": "Window (minutes)",
+   "default": "15"
+  },
+  {
+   "fieldname": "auto_ban_hours",
+   "fieldtype": "Int",
+   "label": "Auto-ban Duration (hours, 0 = permanent)",
+   "default": "24"
+  },
+  {
+   "fieldname": "impossible_travel_kmh",
+   "fieldtype": "Int",
+   "label": "Impossible Travel Speed (km/h)",
+   "default": "900"
+  },
+  {
+   "fieldname": "sec_geo",
+   "fieldtype": "Section Break",
+   "label": "Geolocation"
+  },
+  {
+   "fieldname": "geo_provider",
+   "fieldtype": "Select",
+   "label": "Geo Provider",
+   "options": "DB-IP Lite\nMaxMind GeoLite2\nMMDB File\nipinfo\nNone",
+   "default": "DB-IP Lite",
+   "description": "DB-IP Lite needs no key (CC BY 4.0, attribution shown). Databases are shared by every site on the bench."
+  },
+  {
+   "fieldname": "client_ip_source",
+   "fieldtype": "Select",
+   "label": "Client IP Source",
+   "options": "frappe\nxff_last\nxff_first\nx_real_ip\nremote_addr",
+   "default": "frappe",
+   "description": "Verify with a request carrying a fake X-Forwarded-For; pick the source that shows your real IP (see README)."
+  },
+  {
+   "fieldname": "maxmind_license_key",
+   "fieldtype": "Password",
+   "label": "MaxMind Licence Key",
+   "depends_on": "eval:doc.geo_provider=='MaxMind GeoLite2'"
+  },
+  {
+   "fieldname": "ipinfo_token",
+   "fieldtype": "Password",
+   "label": "ipinfo Token",
+   "depends_on": "eval:doc.geo_provider=='ipinfo'"
+  },
+  {
+   "fieldname": "cb_geo",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "mmdb_city_path",
+   "fieldtype": "Data",
+   "label": "City MMDB Path",
+   "depends_on": "eval:doc.geo_provider=='MMDB File'"
+  },
+  {
+   "fieldname": "mmdb_asn_path",
+   "fieldtype": "Data",
+   "label": "ASN MMDB Path",
+   "depends_on": "eval:doc.geo_provider=='MMDB File'"
+  },
+  {
+   "fieldname": "geo_db_status",
+   "fieldtype": "Small Text",
+   "label": "Database Status",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_alerts",
+   "fieldtype": "Section Break",
+   "label": "Alerts"
+  },
+  {
+   "fieldname": "alert_recipients",
+   "fieldtype": "Small Text",
+   "label": "Alert Email Recipients",
+   "description": "One email per line."
+  },
+  {
+   "fieldname": "alert_min_severity",
+   "fieldtype": "Select",
+   "label": "Minimum Severity to Notify",
+   "options": "Low\nMedium\nHigh\nCritical",
+   "default": "Medium"
+  },
+  {
+   "fieldname": "notify_system_managers",
+   "fieldtype": "Check",
+   "label": "Notify System Managers in Desk",
+   "default": "1"
+  },
+  {
+   "fieldname": "cb_a1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "failed_login_burst",
+   "fieldtype": "Int",
+   "label": "Failed Sign-ins per Hour (alert)",
+   "default": "50"
+  },
+  {
+   "fieldname": "throttle_spike",
+   "fieldtype": "Int",
+   "label": "Throttled Requests per Hour (alert)",
+   "default": "500"
+  },
+  {
+   "fieldname": "export_threshold",
+   "fieldtype": "Int",
+   "label": "Exports/Downloads per User per Hour (alert)",
+   "default": "20"
+  },
+  {
+   "fieldname": "sec_ret",
+   "fieldtype": "Section Break",
+   "label": "Retention and Evidence"
+  },
+  {
+   "fieldname": "login_event_retention_days",
+   "fieldtype": "Int",
+   "label": "Login Event Retention (days)",
+   "default": "365",
+   "description": "Login events are personal data under PDPL: keep only as long as your security policy needs and mention sign-in monitoring in your privacy notice."
+  },
+  {
+   "fieldname": "alert_retention_days",
+   "fieldtype": "Int",
+   "label": "Closed Alert Retention (days)",
+   "default": "730"
+  },
+  {
+   "fieldname": "cb_r1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "evidence_monthly",
+   "fieldtype": "Check",
+   "label": "Generate Evidence Pack Monthly",
+   "default": "1"
+  },
+  {
+   "fieldname": "evidence_recipients",
+   "fieldtype": "Small Text",
+   "label": "Evidence Pack Recipients",
+   "description": "One email per line."
+  },
+  {
+   "fieldname": "sec_fleet",
+   "fieldtype": "Section Break",
+   "label": "Fleet"
+  },
+  {
+   "fieldname": "fleet_role",
+   "fieldtype": "Select",
+   "label": "Fleet Role",
+   "options": "Tenant\nController",
+   "default": "Tenant",
+   "description": "Controller pulls every Neotec Fleet Tenant hourly. Tenants answer only when site_config neotec_fleet_key is set."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "permlevel": 0
+  }
+ ],
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "creation": "2026-12-06 15:30:00.000000",
+ "modified": "2026-12-06 15:30:00.000000",
+ "docstatus": 0,
+ "idx": 0,
+ "states": [],
+ "links": [],
+ "actions": []
+}

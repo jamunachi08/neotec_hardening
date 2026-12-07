@@ -1,0 +1,100 @@
+{
+ "doctype": "DocType",
+ "name": "Neotec Guest Method Stat",
+ "module": "Neotec Hardening",
+ "custom": 0,
+ "istable": 0,
+ "issingle": 0,
+ "engine": "InnoDB",
+ "track_changes": 0,
+ "in_create": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "field_order": [
+  "method",
+  "day",
+  "allowed_hits",
+  "unlisted_hits",
+  "blocked",
+  "throttled",
+  "last_ip"
+ ],
+ "fields": [
+  {
+   "fieldname": "method",
+   "label": "Method / Path",
+   "fieldtype": "Data",
+   "length": 255,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "day",
+   "label": "Day",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "allowed_hits",
+   "label": "Allowed Hits",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "unlisted_hits",
+   "label": "Unlisted Hits",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "read_only": 1,
+   "description": "Guest calls to methods outside the allowlist (counted in monitor and enforce mode)"
+  },
+  {
+   "fieldname": "blocked",
+   "label": "Blocked (403)",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "throttled",
+   "label": "Throttled (429)",
+   "fieldtype": "Int",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_ip",
+   "label": "Last Client IP",
+   "fieldtype": "Data",
+   "length": 64,
+   "read_only": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "delete": 1,
+   "permlevel": 0
+  }
+ ],
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "creation": "2026-12-06 12:00:00.000000",
+ "modified": "2026-12-06 12:00:00.000000",
+ "docstatus": 0,
+ "idx": 0,
+ "states": [],
+ "links": [],
+ "actions": [],
+ "autoname": "hash",
+ "title_field": "method",
+ "description": "Daily guest API call counts recorded by neotec_hardening.guard"
+}

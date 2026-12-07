@@ -1,0 +1,24 @@
+{
+ "doctype": "Page",
+ "name": "neotec-security",
+ "page_name": "neotec-security",
+ "title": "Neotec Security",
+ "module": "Neotec Hardening",
+ "standard": "Yes",
+ "system_page": 0,
+ "roles": [
+  {
+   "role": "System Manager"
+  }
+ ],
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "creation": "2026-12-06 12:00:00.000000",
+ "modified": "2026-12-06 12:00:00.000000",
+ "docstatus": 0,
+ "idx": 0,
+ "icon": "",
+ "content": null,
+ "script": null,
+ "style": null
+}

@@ -1,0 +1,60 @@
+{
+ "doctype": "DocType",
+ "name": "Neotec Role Login Policy",
+ "module": "Neotec Hardening",
+ "custom": 0,
+ "engine": "InnoDB",
+ "istable": 1,
+ "issingle": 0,
+ "track_changes": 0,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "field_order": [
+  "role",
+  "allowed_countries",
+  "allowed_cidrs",
+  "block_impossible_travel"
+ ],
+ "fields": [
+  {
+   "fieldname": "role",
+   "fieldtype": "Link",
+   "label": "Role",
+   "options": "Role",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "allowed_countries",
+   "fieldtype": "Data",
+   "label": "Allowed Countries",
+   "in_list_view": 1,
+   "description": "ISO 3166 two-letter codes separated by commas, e.g. SA, AE, BH, KW, OM, QA. Empty = no restriction."
+  },
+  {
+   "fieldname": "allowed_cidrs",
+   "fieldtype": "Small Text",
+   "label": "Allowed IP Ranges",
+   "in_list_view": 1,
+   "description": "One IP or CIDR per line, e.g. office egress 203.0.113.0/28. Empty = any IP."
+  },
+  {
+   "fieldname": "block_impossible_travel",
+   "fieldtype": "Check",
+   "label": "Block Impossible Travel",
+   "default": "0",
+   "in_list_view": 1
+  }
+ ],
+ "permissions": [],
+ "owner": "Administrator",
+ "modified_by": "Administrator",
+ "creation": "2026-12-06 15:30:00.000000",
+ "modified": "2026-12-06 15:30:00.000000",
+ "docstatus": 0,
+ "idx": 0,
+ "states": [],
+ "links": [],
+ "actions": [],
+ "editable_grid": 1
+}

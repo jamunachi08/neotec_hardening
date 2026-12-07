@@ -1,150 +1,267 @@
-# Neotec Hardening
+# Neotec Hardening 0.3.0
 
-Production security hardening baseline for Frappe / ERPNext v15 tenants.
+Security hardening for Frappe / ERPNext sites on Frappe Cloud. Supports Frappe v15 and v16.
 
-Built to close the findings raised in **NI-MUFTAAH-WAPT-001 v1.1** (Network
-Intelligence web application penetration test), but the controls are generic
-and safe to install on any Neotec tenant.
+Built to close the items in **NI-MUFTAAH-WAPT-001 v1.1** that a site owner can close,
+and to give evidence for the rest. Controls are generic and safe on any Neotec tenant.
 
-Every control is verified against Frappe `version-15` source, not assumed.
-
----
-
-## Install
-
-```bash
-bench get-app https://github.com/jamunachi08/neotec_hardening
-bench --site <site> install-app neotec_hardening
-bench --site <site> migrate
-```
-
-On Frappe Cloud: add the app to the bench from the GitHub repo, then install
-it on the site. `after_install` and `after_migrate` both call
-`install.apply_baseline()`, so a push-triggered migration re-asserts the
-baseline automatically.
-
-Verify:
-
-```bash
-bench --site <site> execute neotec_hardening.api.print_posture
-```
-
----
-
-## Coverage
-
-| Finding | Control | Where |
+| Finding | What the app does | Where |
 |---|---|---|
-| MUF-WA-001 Verbose tracebacks | Forces `System Settings.allow_error_traceback = 0` | `install.py` |
-| MUF-WA-002 `/_test` pages exposed | `before_request` raises `NotFound` | `security.py` |
-| MUF-WA-003 No CSP | `after_request` emits CSP (report-only by default) | `security.py` |
-| MUF-WA-004 No rate limiting | Login lockout 5 attempts / 300s; subscribe capped at 3/hr/IP | `install.py`, `security.py` |
-| MUF-WA-005 Guest subscribe | `override_whitelisted_methods` -> validated wrapper, optional hard 403 | `hooks.py`, `security.py` |
-| MUF-WA-006 CSRF | Posture check asserts `ignore_csrf` is not set | `api.py` |
-| MUF-WA-007 Weak input validation | RFC 5321 length + syntax checks before `sendmail` | `security.py` |
-| MUF-WA-008 Fingerprint disclosure | Strips `X-Page-Name`, `X-From-Cache`, `X-Powered-By` | `security.py` |
-| MUF-WA-009 `/api/method/ping` | Covered by edge rate limiting; no app change | edge |
-| MUF-WA-010 GraphQL | Negative result, nothing to remediate | n/a |
-| MUF-WA-011 Source maps | **Not closable from the app** - see below | edge |
+| MUF-WA-001 Verbose tracebacks | Forces System Settings > Allow Error Traceback off on every migrate; strips `exc` / `exception` from guest JSON errors | `install.py`, `guard.py` |
+| MUF-WA-002 `/_test` pages | 404 before rendering (Frappe Cloud also shipped a fix) | `security.py` |
+| MUF-WA-003 No CSP | CSP header, report-only first, then enforce | `security.py` |
+| MUF-WA-004 No rate limiting | Per-IP guest throttle (429 + Retry-After); login lockout 5 / 300 s | `guard.py`, `install.py` |
+| MUF-WA-005 Guest subscribe | Validated wrapper, 3/hour per IP, or 403 for guests | `security.py` |
+| MUF-WA-006 CSRF | Checks `ignore_csrf` is off; signed-in CSRF self-test on the Desk page | `api.py`, page |
+| MUF-WA-007 Input validation | RFC 5321 length + syntax checks before the email is sent | `security.py` |
+| MUF-WA-008 Fingerprinting | Removes X-Page-Name, X-From-Cache, X-Powered-By | `security.py` |
+| MUF-WA-009 `ping` | Stays reachable, counts against the guest throttle | `guard.py` |
+| MUF-WA-011 Source maps | Only maps routed through Python. `/assets/**.map` needs Frappe Cloud | edge |
+| (scope gap) Signed-in / portal / API exposure | Exposure audit + reversible file privacy + company isolation | `audit.py`, page |
+| Beyond the WAPT: illegitimate sign-ins | Login guard: IP bans, country and role rules, spraying auto-ban, impossible travel | `login_guard.py` |
+| Beyond the WAPT: sign-in forensics | Login Event log with geography, network, device and risk | `login_guard.py`, `geo.py`, `ua.py` |
+| Beyond the WAPT: detection | Alerts for sign-in, settings, roles, API keys, exports, 429 spikes | `alerts.py` |
+| Beyond the WAPT: SaaS fleet | Signed per-tenant summary, controller view | `fleet.py` |
+| Beyond the WAPT: secure releases | Static code scan of custom apps, CI gate | `codescan.py`, `scan_app.py` |
+| Beyond the WAPT: evidence | Monthly PDF evidence pack per tenant | `evidence.py` |
 
-### What this app cannot fix
-
-Three items are outside any Frappe app's reach and must be handled at the
-edge (Cloudflare in front of the tenant, or a Frappe Cloud support request):
-
-1. **`/assets/**.map`** is served by nginx and never enters the Python
-   request path. The `before_request` hook only catches `.map` requests that
-   reach Frappe. Block `*.map` at the edge.
-2. **`Server: Frappe Cloud`** and **`x-proxy-upstream`** are injected by the
-   Frappe Cloud proxy *after* gunicorn returns. Strip them with a Cloudflare
-   Transform Rule.
-3. **`X-Frappe-Request-Id`** is set in `frappe.app.process_response()`, which
-   runs *after* the `after_request` hook. Set `"monitor": 0` in site config
-   to suppress it at source.
-
-Per-IP throttling of the whole `/api/method` surface also belongs at the edge.
-Do **not** use `frappe.conf.rate_limit` for this: reading
-`frappe/rate_limiter.py`, that key is a global CPU-time budget
-(`limit * 1000000` microseconds against one shared counter), not a per-IP
-request cap. Setting it throttles the whole site under load and stops nobody.
+**What a site app cannot do on Frappe Cloud:** remove `Server` and `x-proxy-upstream`
+(added by the proxy), block `/assets/**.map` (served by nginx), or apply per-IP limits
+before a request reaches a worker. Those go to Frappe Cloud support.
 
 ---
 
-## site_config reference
+## Install on Frappe Cloud
 
-All keys optional. Defaults are the strict option.
+Needs: Frappe Cloud team access that can manage the bench group (Admin), and a
+**private bench** (custom apps cannot be added to a public bench).
+
+1. Push this folder to `github.com/jamunachi08/neotec_hardening` (branch `version-15`
+   or `version-16`, matching the bench).
+2. Frappe Cloud > Benches > your bench group > Apps > **Add App** > select the repo/branch.
+3. **Deploy** the bench group. Wait for the deploy to finish.
+4. Install on the **staging** site first: Site > Apps > Install App > Neotec Hardening.
+5. On staging, open `/app/neotec-security` (System Manager). Check posture, run the CSRF
+   self-test, click around Desk, the login page, any portal and web forms.
+6. Repeat step 4 on production in a quiet window.
+
+Install runs the System Settings baseline. Every change it makes is written to
+**Neotec Hardening Log**.
+
+### What changes immediately after install
+
+- System Settings: allow_error_traceback 0, login lockout 5 attempts / 300 s, password
+  policy on (score >= 3), password reset limit 3, guest uploads off, EXIF strip on.
+  **If a public Web Form takes guest attachments**, re-enable guest uploads with
+  `"neotec_baseline": {"allow_guests_to_upload_files": 1}`.
+- Guest throttle in enforce mode: more than 300 guest requests/min or 30 sign-in calls/min
+  from one IP get HTTP 429.
+- Guest API allowlist in **monitor** mode: nothing is blocked; unlisted calls are counted.
+- CSP in **report-only** mode: nothing is blocked; violations show in the browser console.
+
+---
+
+## Configuration (Frappe Cloud: Site > Config, no deploy needed)
 
 | Key | Default | Effect |
 |---|---|---|
-| `neotec_hardening_disabled` | `0` | Bypass every request-layer control |
-| `neotec_blocked_paths` | `["/_test", ...]` | Path prefixes returning 404 |
-| `neotec_block_source_maps` | `1` | 404 `*.map` requests reaching Python |
-| `neotec_csp_disabled` | `0` | Emit no CSP header |
-| `neotec_csp_enforce` | `0` | `1` switches report-only -> enforcing |
+| `neotec_hardening_disabled` | `0` | `1` turns off every request-layer control (instant rollback) |
+| `neotec_guest_rate_mode` | `enforce` | `monitor` counts only, `off` disables |
+| `neotec_guest_rate_limit` | `{"per_minute": 300, "auth_per_minute": 30}` | Per-IP budgets for guests |
+| `neotec_guest_api_mode` | `monitor` | `enforce` returns 403 to guest calls outside the allowlist |
+| `neotec_guest_api_allow` | `[]` | Extra allowed guest methods; `x.y.` or `x.y.*` is a prefix; `resource:Item` allows guest REST reads |
+| `neotec_guest_error_scope` | `guest` | `all` also strips traceback keys for signed-in users; `off` disables |
+| `neotec_csp_disabled` | `0` | Emit no CSP |
+| `neotec_csp_enforce` | `0` | `1` switches report-only to enforcing |
+| `neotec_csp_extra` | `{}` | e.g. `{"script-src": "https://maps.googleapis.com"}` |
 | `neotec_csp_report_uri` | - | Adds `report-uri` |
-| `neotec_csp_extra` | `{}` | `{"script-src": "https://cdn.example.com"}` |
+| `neotec_coop` | `0` | `1` adds Cross-Origin-Opener-Policy: same-origin |
+| `neotec_blocked_paths` | `["/_test"]` | Path prefixes that return 404 |
 | `neotec_strip_headers` | see `security.py` | Response headers to remove |
-| `neotec_disable_guest_newsletter` | `0` | `1` returns 403 to guests |
-| `neotec_newsletter_rate_limit` | `3` | Subscribes per IP per hour |
+| `neotec_disable_guest_newsletter` | `0` | `1` returns 403 to guest subscribe |
+| `neotec_newsletter_rate_limit` | `3` | Guest subscribes per IP per hour |
 | `neotec_skip_baseline` | `0` | Skip the System Settings seeder |
 | `neotec_baseline` | `{}` | Override individual baseline targets |
 
-### CSP rollout
+### Moving the allowlist to enforce
 
-Ships **report-only**. Run it for two weeks, collect violations, add any
-legitimate third-party origins via `neotec_csp_extra`, then set
-`"neotec_csp_enforce": 1`.
+1. Leave `neotec_guest_api_mode` at `monitor` for at least 14 days of normal traffic
+   (include a month-end if portal users or integrations are seasonal).
+2. Neotec Security > Guest API activity. For each **unlisted** method decide: legitimate
+   (webhook, portal call, integration) or not.
+3. Add legitimate ones to `neotec_guest_api_allow`, e.g.
+   `["alphax_calling.api.cdr_webhook", "payments.payment_gateways."]`.
+4. On staging set `"neotec_guest_api_mode": "enforce"` and test sign-in, password reset,
+   portal, web forms and each integration. Then production.
+5. Watch the Blocked column for a week.
 
-Desk (`/app`) gets a looser `script-src` including `'unsafe-eval'` because the
-Frappe desk evaluates client scripts. The structural directives -- `base-uri`,
-`object-src 'none'`, `form-action`, `frame-ancestors` -- apply to both and are
-where most of the value sits.
+### Moving CSP to enforce
 
----
-
-## Baseline seeder
-
-`install.apply_baseline()` is idempotent and never downgrades a stricter value
-an operator set by hand. Each field carries a comparison policy:
-
-- `force` - always set to target
-- `at_most` - keep current if already lower and non-zero
-- `at_least` - keep current if already higher
-
-Fields absent from the doctype (e.g. moved in a future major) are skipped
-rather than raising.
-
-Deliberately **not** fixture JSON: fixtures overwrite on every migrate and
-would silently revert deliberate tightening.
+Report-only for 14 days. Open the busiest Desk pages, print views, portal pages and the
+login page with the browser console open; every `[Report Only]` line is a resource the
+policy would block. Add the legitimate origins with `neotec_csp_extra`, then set
+`"neotec_csp_enforce": 1` on staging, retest, then production.
 
 ---
 
-## Pre-commit guard
+## Login guard and sign-in log (0.3.0)
+
+Settings: `/app/neotec-security-settings`. Start in **Monitor** for 1-2 weeks: everything is
+logged and alerted, nothing is blocked, and "Would Block" events show what Enforce would do.
+
+| Rule | Where it runs | Notes |
+|---|---|---|
+| IP / CIDR bans | v16 before the password check; v15+v16 after password, before session; guest requests | Manual or automatic; ranges wider than /16 refused |
+| Allowed / blocked countries (everyone) | same | ISO codes, e.g. `SA, AE, BH, KW, OM, QA` |
+| Role rules | after password + 2FA | Per role: allowed countries, allowed IP ranges (office egress), block impossible travel |
+| Password spraying | every failed sign-in | Default: 20 failures or 5 usernames from one IP in 15 min -> 24 h ban + High alert |
+| New country / new device / impossible travel | every successful sign-in | Compared with 90 days of the user's history; alerts, optional block per role |
+
+Blocked sign-ins receive the same "Invalid Login. Try again." as a wrong password, so a block
+never confirms that a password was right. Tell users to contact their administrator; the reason
+is in the Login Event and the alert.
+
+Standard Frappe controls still apply and are worth using alongside: User > Restrict IP, User >
+Login After / Login Before (hours), System Settings > Two Factor Authentication.
+
+**Locked out?** In the Frappe Cloud dashboard, Site > Config, add
+`"neotec_login_guard_mode": "monitor"` (or `"off"`). It takes effect on the next request; no
+sign-in to the site is needed. Remove it after fixing the rule.
+
+### What each Login Event records
+
+Event (success / failed / blocked / would block / logout), time, user, method (password,
+password + 2FA, email link, OAuth provider), 2FA used, IP and which header it came from, the raw
+X-Forwarded-For / X-Real-IP / peer address, country, region, city, latitude/longitude, ASN and
+network owner, browser and version, OS and version, device type, Accept-Language, referer, full
+user agent, a SHA-256 reference of the session id (never the session id), impersonation, risk
+flags and score, and the block reason. Passwords are never read or stored.
+
+**PDPL:** sign-in metadata is personal data. Keep the retention setting (default 365 days) in
+line with your security policy, mention sign-in monitoring in the tenant's privacy notice, and
+restrict the DocType to System Managers (the default).
+
+### Geolocation
+
+Default provider **DB-IP Lite**: no key, downloaded monthly into `sites/neotec_geo/` and shared
+by every site on the bench (first site to need an update downloads it). Licence CC BY 4.0;
+the Desk page and evidence pack show the attribution. Alternatives: MaxMind GeoLite2 (free
+licence key), your own MMDB files, or ipinfo (token; results cached 7 days per IP).
+City-level IP location is approximate (often the ISP's city) and mobile networks may show the
+operator's hub; treat impossible travel as a signal, not proof.
+
+### Which client IP to trust
+
+Neotec Security > More > Test my IP / geo shows the headers your request arrived with.
+Send one request with a fake header from a terminal and compare:
 
 ```bash
-python3 verify_tree.py
+curl -s -H "X-Forwarded-For: 203.0.113.77" https://<site>/api/method/ping
 ```
 
-Runs with no dependencies and without frappe importable. Checks required
-paths, that every hook target resolves to a real function, that no fixture
-JSON has crept in, that no app code depends on Server Script, and that
-`allow_error_traceback` is still forced to `0`.
+then sign in and open the resulting Login Event (Network Headers). If the X-Forwarded-For chain
+starts with `203.0.113.77` and your real IP is last, the proxy appends client values: set
+Settings > Client IP Source to `xff_last`. If your real IP is first, keep `frappe`.
+Get this right before using Enforce: country and IP rules are only as reliable as the IP.
 
 ---
 
-## Notes for the assessor response
+## Alerts
 
-Four findings in NI-MUFTAAH-WAPT-001 state an incorrect root cause. Verified
-against `frappe` `version-15`:
+`/app/neotec-security-alert`. Delivered by email (Settings > Alert recipients) and as Desk
+notifications to System Managers, from the minimum severity you choose. Repeats within an hour
+increase the occurrence count instead of re-notifying. Acknowledge or close from the Desk page.
 
-- **MUF-WA-001** is `System Settings.allow_error_traceback` (default `1`),
-  read by `frappe.utils.response.is_traceback_allowed()`. Not `developer_mode`.
-- **MUF-WA-002** `frappe/www/_test/` ships in Frappe core on every branch and
-  is not gated by `developer_mode`. Every Frappe site serves it.
-- **MUF-WA-005 / 007** core `subscribe()` is already
-  `@rate_limit(limit=10, seconds=3600, ip_based=True)` and already double
-  opt-in; it writes no record, only sends a signed confirmation link. The real
-  residual risk is mail abuse plus absent email syntax validation.
-- **MUF-WA-006** `validate_csrf_token()` returns early when the session has no
-  CSRF token. Guests have none, because there is no session to ride. The
-  meaningful check is `site_config.ignore_csrf`, which this app asserts.
+---
+
+## SaaS rollout (one site per client)
+
+1. Add the app to each bench group (branch matching the bench). Deploy.
+2. Bench group > Config: put shared keys once (`neotec_fleet_key`, `neotec_guest_rate_limit`,
+   etc.). Every site reads bench config first, then its own Site Config.
+3. Install per tenant in waves: staging, two quiet tenants, then the rest.
+4. Per tenant: Settings (countries, role rules, recipients), 14 days Monitor, then Enforce.
+5. Pick one controller site (e.g. your own): Settings > Fleet Role = Controller, add a Neotec
+   Fleet Tenant per client (URL; per-tenant key only if it is on another bench). The fleet table
+   refreshes hourly or with More > Pull fleet now.
+
+Emergency switches: `neotec_hardening_disabled: 1` (all request-layer controls) or
+`neotec_login_guard_mode: "monitor"`; in bench Config they apply to every tenant on the bench.
+
+---
+
+## Code scan before every release
+
+```bash
+python3 scan_app.py ~/apps/alphax_pos_suite --fail-on High    # exit 1 blocks the release
+```
+
+Rules NH001-NH010 are listed in `codescan.py`. A hit is a prompt for review. After reviewing,
+add `# neotec-ignore: NH009 reason` on the flagged line (or the `def` line) to silence that rule
+there only. On a site: Neotec Security > More > Run code scan (installed custom apps; official
+Frappe apps are skipped; add more with `neotec_codescan_skip`).
+
+---
+
+## Evidence pack
+
+Generated on the 1st of each month for the previous month, or More > Generate evidence pack.
+Contents: control posture, sign-in statistics by event, country, device and block reason,
+alerts, bans, guest API activity, latest audit and code-scan summaries, change log.
+Stored privately on Neotec Evidence Pack; emailed to Settings > Evidence pack recipients.
+
+---
+
+## Verify (safe, single requests, signed out)
+
+```bash
+S=https://niiksa.muftaah.com
+# MUF-WA-001: no traceback keys in a guest error
+curl -s "$S/api/method/frappe.db.get_value?doctype=System%20Settings&fieldname=*" | grep -c '"exc"'   # expect 0
+# MUF-WA-002
+curl -s -o /dev/null -w "%{http_code}\n" "$S/_test"                                                 # expect 404
+# MUF-WA-003 / 008
+curl -sI "$S/login" | grep -iE "content-security-policy|x-page-name|x-from-cache"                    # CSP present, the other two absent
+# MUF-WA-007: 65-character local part must be rejected (no email is sent)
+curl -s -X POST "$S/api/method/frappe.email.doctype.newsletter.newsletter.subscribe" \
+  -H "Content-Type: application/json" -d "{\"email\":\"$(printf 'a%.0s' {1..65})@invalid.example\"}" -w "\n%{http_code}\n"
+```
+
+**Throttle (MUF-WA-004):** test on staging. Temporarily set
+`"neotec_guest_rate_limit": {"per_minute": 5}`, send 8 requests to `/api/method/ping` from
+one machine, expect 429 with `Retry-After` from the 6th. Remove the override afterwards.
+
+**Verify the client IP before trusting per-IP limits.** On staging, send one guest request
+with a made-up header: `curl -s -H "X-Forwarded-For: 203.0.113.77" $S/api/method/ping`.
+Run the hourly flush (or open Guest API activity, which flushes first) and look at the
+Sample IP for `ping`. If it shows `203.0.113.77`, the proxy passes the client value
+through, an attacker can dodge per-IP counters, and the edge limit in the Frappe Cloud
+ticket becomes the primary control.
+
+**CSRF (MUF-WA-006):** Neotec Security > CSRF self-test, signed in. Expected: forged and
+missing token rejected, valid token 200. Screenshot it for the assessor.
+
+---
+
+## Rollback
+
+| Level | How | Time | Effect |
+|---|---|---|---|
+| 1 | Site Config: `"neotec_hardening_disabled": 1` | seconds | All request-layer controls off; app stays installed |
+| 2 | Site Config: switch one control (`neotec_guest_rate_mode: "off"`, `neotec_csp_disabled: 1`, `neotec_guest_api_mode: "off"`) | seconds | Only that control off |
+| 3 | Revert file batches: Neotec Security > Revert a batch | minutes | Files made private go back to public |
+| 2b | Site Config: `"neotec_login_guard_mode": "monitor"` | seconds | Login rules stop blocking; logging continues |
+| 4 | Uninstall: Site > Apps > Uninstall Neotec Hardening | minutes | Hooks removed; all Neotec DocTypes and their data (login events, alerts, bans) dropped. Export what you need first |
+
+System Settings changed by the baseline **stay** after uninstall. The original values are
+in Neotec Hardening Log ("System Settings baseline" entries, `from` values). Copy them
+somewhere before uninstalling and reset by hand if needed.
+
+---
+
+## Developer checks
+
+```bash
+python3 verify_tree.py           # structure, hooks, regressions
+python3 tests_offline/test_pure.py
+```

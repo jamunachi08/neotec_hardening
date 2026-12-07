@@ -1,21 +1,30 @@
-"""Request-layer hardening controls.
+"""Response headers, blocked development paths and the hardened newsletter wrapper.
 
-Every control here is driven off site_config keys so a tenant can be tuned
-without a code deploy. Defaults are the safe/strict option.
+Every control is driven off site_config so a tenant can be tuned or switched off
+from the Frappe Cloud dashboard (Site > Config) without a deploy. Defaults are
+the safe option.
 
 site_config keys consumed (all optional):
 
-    neotec_hardening_disabled        1 -> bypass every control in this module
-    neotec_blocked_paths             list[str] of path prefixes to 404
-    neotec_block_source_maps         0 -> stop 404-ing *.map (default 1)
+    neotec_hardening_disabled        1 -> bypass every request-layer control (instant rollback)
+    neotec_blocked_paths             list[str] of path prefixes to 404 (default ["/_test"])
+    neotec_block_source_maps         0 -> stop 404-ing *.map that reach Python (default 1)
     neotec_csp_disabled              1 -> emit no CSP header at all
     neotec_csp_enforce               1 -> Content-Security-Policy
                                      0 -> Content-Security-Policy-Report-Only (default)
-    neotec_csp_report_uri            str, adds report-uri / report-to
+    neotec_csp_report_uri            str, adds report-uri
     neotec_csp_extra                 dict[directive] = "extra sources"
     neotec_strip_headers             list[str] of response headers to remove
+    neotec_coop                      1 -> add Cross-Origin-Opener-Policy: same-origin (default off)
     neotec_disable_guest_newsletter  1 -> guest subscribe returns 403
     neotec_newsletter_rate_limit     int, subscribes per IP per hour (default 3)
+
+Changes from 0.1.0
+    * download_multi_pdf is no longer blocked by default. Blocking it broke bulk
+      printing for signed-in users and is not linked to any reported finding.
+    * Desk detection covers /desk (Frappe v16) as well as /app (v15).
+    * Cross-Origin-Opener-Policy is opt-in: same-origin can break OAuth and
+      integration pop-ups that rely on window.opener.
 """
 
 import re
@@ -29,10 +38,7 @@ from werkzeug.exceptions import NotFound
 # Defaults
 # ---------------------------------------------------------------------------
 
-DEFAULT_BLOCKED_PATHS = (
-	"/_test",
-	"/api/method/frappe.utils.print_format.download_multi_pdf",
-)
+DEFAULT_BLOCKED_PATHS = ("/_test",)
 
 DEFAULT_STRIP_HEADERS = (
 	"X-Page-Name",
@@ -41,7 +47,8 @@ DEFAULT_STRIP_HEADERS = (
 	"X-AspNet-Version",
 )
 
-# Base policy applied to public website / portal routes.
+DESK_PREFIXES = ("/app", "/desk")
+
 WEBSITE_CSP = {
 	"default-src": "'self'",
 	"base-uri": "'self'",
@@ -52,21 +59,20 @@ WEBSITE_CSP = {
 	"style-src": "'self' 'unsafe-inline'",
 	"img-src": "'self' data: blob: https:",
 	"font-src": "'self' data:",
-	"connect-src": "'self'",
+	"connect-src": "'self' wss:",
 	"media-src": "'self'",
 	"worker-src": "'self' blob:",
 	"frame-src": "'self'",
 }
 
-# Desk (/app) bundles inline handlers and evaluates client scripts, so
-# 'unsafe-eval' is unavoidable there. The structural directives -- base-uri,
-# object-src, form-action, frame-ancestors -- still apply and still bite.
+# Desk evaluates client scripts and form scripts at runtime, so 'unsafe-eval'
+# cannot be removed there. base-uri, object-src, form-action and
+# frame-ancestors still apply and carry most of the value.
 DESK_CSP = dict(
 	WEBSITE_CSP,
 	**{
 		"script-src": "'self' 'unsafe-inline' 'unsafe-eval' blob:",
 		"connect-src": "'self' ws: wss:",
-		"img-src": "'self' data: blob: https:",
 	},
 )
 
@@ -75,7 +81,6 @@ STATIC_HEADERS = {
 	"X-Frame-Options": "SAMEORIGIN",
 	"Referrer-Policy": "strict-origin-when-cross-origin",
 	"Permissions-Policy": "geolocation=(), microphone=(), camera=(), payment=(), usb=()",
-	"Cross-Origin-Opener-Policy": "same-origin",
 }
 
 _MAP_SUFFIX = re.compile(r"\.map$", re.IGNORECASE)
@@ -93,9 +98,25 @@ def _as_list(value, fallback):
 	return list(value)
 
 
+def is_desk_path(path: str) -> bool:
+	path = path or "/"
+	return any(path == p or path.startswith(p + "/") for p in DESK_PREFIXES)
+
+
 # ---------------------------------------------------------------------------
-# before_request -- MUF-WA-002, MUF-WA-011 (partial)
+# before_request -- MUF-WA-002, MUF-WA-011 (only the part that reaches Python)
 # ---------------------------------------------------------------------------
+
+
+def path_is_blocked(path: str, blocked) -> bool:
+	path = path or "/"
+	for prefix in blocked:
+		prefix = (prefix or "").rstrip("/")
+		if not prefix:
+			continue
+		if path == prefix or path.startswith(prefix + "/"):
+			return True
+	return False
 
 
 def before_request():
@@ -109,43 +130,44 @@ def before_request():
 
 	path = request.path or "/"
 
-	for prefix in _as_list(frappe.conf.get("neotec_blocked_paths"), DEFAULT_BLOCKED_PATHS):
-		if path == prefix or path.startswith(prefix.rstrip("/") + "/"):
-			raise NotFound
+	if path_is_blocked(path, _as_list(frappe.conf.get("neotec_blocked_paths"), DEFAULT_BLOCKED_PATHS)):
+		raise NotFound
 
-	# Source maps served THROUGH python. Note: /assets/**.map is served by
-	# nginx directly and never reaches this hook -- that half of MUF-WA-011
-	# must be handled at the edge (Cloudflare / Frappe Cloud support).
+	# /assets/**.map is served by nginx and never reaches this hook. Only maps
+	# that are routed through Python are caught here. The rest is an edge item.
 	if frappe.conf.get("neotec_block_source_maps", 1) and _MAP_SUFFIX.search(path):
 		raise NotFound
 
 
 # ---------------------------------------------------------------------------
-# after_request -- MUF-WA-003, MUF-WA-008
+# after_request -- MUF-WA-003, MUF-WA-008 (application headers only)
 # ---------------------------------------------------------------------------
 
 
-def build_csp(path: str) -> str:
-	policy = dict(DESK_CSP if path.startswith("/app") else WEBSITE_CSP)
+def build_csp(path: str, conf=None) -> str:
+	conf = conf if conf is not None else frappe.conf
+	policy = dict(DESK_CSP if is_desk_path(path) else WEBSITE_CSP)
 
-	extra = frappe.conf.get("neotec_csp_extra") or {}
+	extra = conf.get("neotec_csp_extra") or {}
 	if isinstance(extra, dict):
 		for directive, sources in extra.items():
-			if not sources:
-				continue
-			policy[directive] = f"{policy.get(directive, '')} {sources}".strip()
+			if sources:
+				policy[directive] = f"{policy.get(directive, '')} {sources}".strip()
 
 	parts = [f"{directive} {sources}" for directive, sources in policy.items() if sources]
-	parts.append("upgrade-insecure-requests")
+	if conf.get("neotec_csp_enforce"):
+		# upgrade-insecure-requests is ignored in report-only mode and only
+		# produces console noise there, so add it when enforcing.
+		parts.append("upgrade-insecure-requests")
 
-	if report_uri := frappe.conf.get("neotec_csp_report_uri"):
+	if report_uri := conf.get("neotec_csp_report_uri"):
 		parts.append(f"report-uri {report_uri}")
 
 	return "; ".join(parts)
 
 
 def after_request(response=None, request=None):
-	"""Attach security headers and strip fingerprinting headers."""
+	"""Attach security headers, strip fingerprinting headers, sanitise guest errors."""
 	if _disabled() or response is None:
 		return
 
@@ -156,19 +178,27 @@ def after_request(response=None, request=None):
 		for header, value in STATIC_HEADERS.items():
 			response.headers.setdefault(header, value)
 
-		if frappe.conf.get("neotec_csp_disabled"):
-			return
+		if frappe.conf.get("neotec_coop"):
+			response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
 
-		path = (request.path if request is not None else "/") or "/"
-		key = (
-			"Content-Security-Policy"
-			if frappe.conf.get("neotec_csp_enforce")
-			else "Content-Security-Policy-Report-Only"
-		)
-		response.headers[key] = build_csp(path)
+		if not frappe.conf.get("neotec_csp_disabled"):
+			path = (request.path if request is not None else "/") or "/"
+			key = (
+				"Content-Security-Policy"
+				if frappe.conf.get("neotec_csp_enforce")
+				else "Content-Security-Policy-Report-Only"
+			)
+			response.headers[key] = build_csp(path)
 	except Exception:
 		# A header hook must never take down a response.
-		frappe.logger("neotec_hardening").error("after_request hook failed", exc_info=True)
+		frappe.logger("neotec_hardening").error("after_request header hook failed", exc_info=True)
+
+	try:
+		from neotec_hardening.guard import sanitize_guest_error
+
+		sanitize_guest_error(response, request)
+	except Exception:
+		frappe.logger("neotec_hardening").error("guest error sanitiser failed", exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -183,40 +213,61 @@ def _newsletter_limit() -> int:
 		return 3
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 @rate_limit(limit=_newsletter_limit, seconds=60 * 60, methods=["POST"])
 def subscribe(email=None, email_group=None):
 	"""Hardened replacement for frappe.email.doctype.newsletter.newsletter.subscribe.
 
-	Core v15 already applies double opt-in and a 10/hour IP limit, but performs
-	no syntactic validation on `email` before handing it to frappe.sendmail().
-	This wrapper validates first and tightens the budget.
+	Validates the address before the core method sends its confirmation email,
+	tightens the per-IP budget and can be switched off for guests entirely.
 	"""
 	if frappe.conf.get("neotec_disable_guest_newsletter"):
 		raise frappe.PermissionError(_("Newsletter subscription is not available."))
 
-	validate_subscriber_email(email)
+	email = validate_subscriber_email(email)
 
-	from frappe.email.doctype.newsletter.newsletter import subscribe as core_subscribe
+	try:
+		from frappe.email.doctype.newsletter.newsletter import subscribe as core_subscribe
+	except ImportError:
+		# Newsletter is not part of this Frappe build; nothing to forward to.
+		raise frappe.PermissionError(_("Newsletter subscription is not available.")) from None
 
 	return core_subscribe(email=email, email_group=email_group)
 
 
+EMAIL_SHAPE = re.compile(
+	r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
+)
+
+
+def check_email_shape(email) -> str | None:
+	"""Pure check used by validate_subscriber_email and the tests.
+
+	Returns the cleaned address, or None if it must be rejected. RFC 5321
+	limits: local part <= 64 octets, whole address <= 254.
+	"""
+	if not email or not isinstance(email, str):
+		return None
+	email = email.strip()
+	if len(email) > 254 or any(c in email for c in "\r\n\t\0 "):
+		return None
+	local_part, sep, domain = email.rpartition("@")
+	if not sep or not local_part or not domain or len(local_part) > 64 or len(domain) > 253:
+		return None
+	if local_part.startswith(".") or local_part.endswith(".") or ".." in local_part:
+		return None
+	if not EMAIL_SHAPE.match(email):
+		return None
+	return email
+
+
 def validate_subscriber_email(email):
-	"""RFC 5321 bounds + syntactic validation. Rejects rather than truncates."""
+	"""RFC 5321 bounds + syntax. Rejects rather than truncates."""
 	from frappe.utils import validate_email_address
 
-	if not email or not isinstance(email, str):
-		frappe.throw(_("A valid email address is required."), frappe.ValidationError)
-
-	email = email.strip()
-
-	if len(email) > 254 or "\n" in email or "\r" in email or "\t" in email:
+	cleaned = check_email_shape(email)
+	if not cleaned:
 		frappe.throw(_("Invalid email address."), frappe.ValidationError)
 
-	local_part, _sep, domain = email.rpartition("@")
-	if not local_part or not domain or len(local_part) > 64 or len(domain) > 253:
-		frappe.throw(_("Invalid email address."), frappe.ValidationError)
-
-	validate_email_address(email, throw=True)
-	return email
+	validate_email_address(cleaned, throw=True)
+	return cleaned
