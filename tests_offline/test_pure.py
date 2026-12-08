@@ -78,7 +78,9 @@ def test_allowlist():
 
 
 def test_buckets():
-	assert guard.bucket_for("method", "login") == "auth"
+	# password login is handled by Frappe before any hook; never throttled by the app
+	assert guard.bucket_for("method", "login") == "general"
+	assert "login" in guard.PRE_AUTH_METHODS
 	assert guard.bucket_for("method", "frappe.www.login.send_login_link") == "auth"
 	assert guard.bucket_for("method", "ping") == "general"
 
@@ -188,6 +190,40 @@ def test_pick_ip_and_networks():
 	assert geo.ip_in_any("2001:db8::1", ["2001:db8::/32"])
 	assert not geo.ip_in_any("1.2.3.4", ["bad-cidr"])
 	assert 860 < geo.haversine_km(24.7136, 46.6753, 25.2048, 55.2708) < 880  # Riyadh -> Dubai ~ 870 km
+
+
+def test_resolve_ip_fallback():
+	meta = {
+		"x_forwarded_for": "not-an-ip",
+		"x_real_ip": "",
+		"remote_addr": "127.0.0.1",
+		"frappe_ip": "not-an-ip",
+	}
+	assert geo.resolve_ip(meta, "frappe") == ("127.0.0.1", True)
+	meta = {
+		"x_forwarded_for": "junk, 203.0.113.9",
+		"x_real_ip": "",
+		"remote_addr": "10.0.0.5",
+		"frappe_ip": "junk",
+	}
+	assert geo.resolve_ip(meta, "frappe") == ("203.0.113.9", True)
+	meta = {
+		"x_forwarded_for": "198.51.100.7",
+		"x_real_ip": "",
+		"remote_addr": "10.0.0.5",
+		"frappe_ip": "198.51.100.7",
+	}
+	assert geo.resolve_ip(meta, "frappe") == ("198.51.100.7", False)
+	assert geo.resolve_ip({"x_forwarded_for": "x", "remote_addr": "y"}, "frappe") == ("", True)
+
+
+def test_generic_failure_matches_frappe():
+	assert login_guard.GENERIC_FAIL == "Invalid login credentials"
+
+
+def test_permissions_policy_keeps_desk_features():
+	for feature in ("camera", "geolocation", "microphone", "payment"):
+		assert f"{feature}=()" not in security.DEFAULT_PERMISSIONS_POLICY
 
 
 def test_geo_parsers():

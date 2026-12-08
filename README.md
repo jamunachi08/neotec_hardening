@@ -1,4 +1,4 @@
-# Neotec Hardening 0.3.0
+# Neotec Hardening 0.3.1
 
 Security hardening for Frappe / ERPNext sites on Frappe Cloud. Supports Frappe v15 and v16.
 
@@ -10,7 +10,7 @@ and to give evidence for the rest. Controls are generic and safe on any Neotec t
 | MUF-WA-001 Verbose tracebacks | Forces System Settings > Allow Error Traceback off on every migrate; strips `exc` / `exception` from guest JSON errors | `install.py`, `guard.py` |
 | MUF-WA-002 `/_test` pages | 404 before rendering (Frappe Cloud also shipped a fix) | `security.py` |
 | MUF-WA-003 No CSP | CSP header, report-only first, then enforce | `security.py` |
-| MUF-WA-004 No rate limiting | Per-IP guest throttle (429 + Retry-After); login lockout 5 / 300 s | `guard.py`, `install.py` |
+| MUF-WA-004 No rate limiting | Password sign-in: Frappe's own lockout per user and per IP, tightened to 5 / 300 s. Other guest endpoints: per-IP throttle (429 + Retry-After) | `install.py`, `guard.py` |
 | MUF-WA-005 Guest subscribe | Validated wrapper, 3/hour per IP, or 403 for guests | `security.py` |
 | MUF-WA-006 CSRF | Checks `ignore_csrf` is off; signed-in CSRF self-test on the Desk page | `api.py`, page |
 | MUF-WA-007 Input validation | RFC 5321 length + syntax checks before the email is sent | `security.py` |
@@ -54,8 +54,11 @@ Install runs the System Settings baseline. Every change it makes is written to
   policy on (score >= 3), password reset limit 3, guest uploads off, EXIF strip on.
   **If a public Web Form takes guest attachments**, re-enable guest uploads with
   `"neotec_baseline": {"allow_guests_to_upload_files": 1}`.
-- Guest throttle in enforce mode: more than 300 guest requests/min or 30 sign-in calls/min
-  from one IP get HTTP 429.
+- Guest throttle in enforce mode: more than 300 guest requests/min, or 30/min to password
+  reset, email-link, sign-up, LDAP or OAuth sign-in, from one IP get HTTP 429. Password sign-in
+  (`/api/method/login`) is **not** throttled by the app: Frappe processes it before any app
+  hook. Frappe's own lockout limits it, per user and per client IP (5 consecutive failures,
+  300 s after install). API-key and OAuth callers are never treated as guests.
 - Guest API allowlist in **monitor** mode: nothing is blocked; unlisted calls are counted.
 - CSP in **report-only** mode: nothing is blocked; violations show in the browser console.
 
@@ -67,7 +70,10 @@ Install runs the System Settings baseline. Every change it makes is written to
 |---|---|---|
 | `neotec_hardening_disabled` | `0` | `1` turns off every request-layer control (instant rollback) |
 | `neotec_guest_rate_mode` | `enforce` | `monitor` counts only, `off` disables |
-| `neotec_guest_rate_limit` | `{"per_minute": 300, "auth_per_minute": 30}` | Per-IP budgets for guests |
+| `neotec_guest_rate_limit` | `{"per_minute": 300, "auth_per_minute": 30}` | Per-IP budgets for guests (`auth_per_minute`: reset / email link / sign-up / LDAP / OAuth; not password login) |
+| `neotec_guest_stat_max_methods` | `300` | Distinct guest method names recorded per day; the rest count as `(other)` |
+| `neotec_permissions_policy` | `usb=(), serial=(), hid=(), midi=()` | Permissions-Policy value; `""` sends none. Camera, geolocation, microphone and payment stay allowed for Desk |
+| `neotec_baseline_enforce` | `0` | `1` re-applies the System Settings baseline on every migrate |
 | `neotec_guest_api_mode` | `monitor` | `enforce` returns 403 to guest calls outside the allowlist |
 | `neotec_guest_api_allow` | `[]` | Extra allowed guest methods; `x.y.` or `x.y.*` is a prefix; `resource:Item` allows guest REST reads |
 | `neotec_guest_error_scope` | `guest` | `all` also strips traceback keys for signed-in users; `off` disables |
@@ -104,7 +110,7 @@ policy would block. Add the legitimate origins with `neotec_csp_extra`, then set
 
 ---
 
-## Login guard and sign-in log (0.3.0)
+## Login guard and sign-in log
 
 Settings: `/app/neotec-security-settings`. Start in **Monitor** for 1-2 weeks: everything is
 logged and alerted, nothing is blocked, and "Would Block" events show what Enforce would do.
@@ -114,11 +120,13 @@ logged and alerted, nothing is blocked, and "Would Block" events show what Enfor
 | IP / CIDR bans | v16 before the password check; v15+v16 after password, before session; guest requests | Manual or automatic; ranges wider than /16 refused |
 | Allowed / blocked countries (everyone) | same | ISO codes, e.g. `SA, AE, BH, KW, OM, QA` |
 | Role rules | after password + 2FA | Per role: allowed countries, allowed IP ranges (office egress), block impossible travel |
-| Password spraying | every failed sign-in | Default: 20 failures or 5 usernames from one IP in 15 min -> 24 h ban + High alert |
+| Password spraying | every failed sign-in | Default: 20 failures or 5 usernames from one IP in 15 min -> 24 h ban + High alert. **Add office and branch egress IPs to Trusted Networks first**: they are never banned or counted |
+| Unknown country (private IP, no database, failed lookup) | with country or role rules | Follows "When Country Is Unknown" (default Allow, flagged `geo_unknown` and alerted) |
+| Junk X-Forwarded-For | every request | Falls back to X-Real-IP, then the chain right to left, then the TCP peer; flagged `ip_fallback` |
 | New country / new device / impossible travel | every successful sign-in | Compared with 90 days of the user's history; alerts, optional block per role |
 
-Blocked sign-ins receive the same "Invalid Login. Try again." as a wrong password, so a block
-never confirms that a password was right. Tell users to contact their administrator; the reason
+Blocked sign-ins receive exactly Frappe's wrong-password response (`Invalid login credentials`,
+HTTP 401), so a block never confirms that a password was right. Tell users to contact their administrator; the reason
 is in the Login Event and the alert.
 
 Standard Frappe controls still apply and are worth using alongside: User > Restrict IP, User >
@@ -152,6 +160,10 @@ operator's hub; treat impossible travel as a signal, not proof.
 
 ### Which client IP to trust
 
+IP bans on Frappe v15 apply after the password check (`on_login`); v15 has no earlier sign-in
+hook, so a banned IP can still try passwords, limited by Frappe's per-IP lockout. On v16 bans
+apply before the password is checked (`before_login`).
+
 Neotec Security > More > Test my IP / geo shows the headers your request arrived with.
 Send one request with a fake header from a terminal and compare:
 
@@ -177,8 +189,11 @@ increase the occurrence count instead of re-notifying. Acknowledge or close from
 ## SaaS rollout (one site per client)
 
 1. Add the app to each bench group (branch matching the bench). Deploy.
-2. Bench group > Config: put shared keys once (`neotec_fleet_key`, `neotec_guest_rate_limit`,
-   etc.). Every site reads bench config first, then its own Site Config.
+2. Bench group > Config: put shared defaults once (`neotec_guest_rate_limit`, etc.). Every site
+   reads bench config first, then its own Site Config. Give each tenant its **own**
+   `neotec_fleet_key` in Site Config and the same key on its Neotec Fleet Tenant record: a key
+   shared in bench Config lets anyone who learns it read every tenant's summary (posture shows
+   WARN for BASE-FLEET when it is shared).
 3. Install per tenant in waves: staging, two quiet tenants, then the rest.
 4. Per tenant: Settings (countries, role rules, recipients), 14 days Monitor, then Enforce.
 5. Pick one controller site (e.g. your own): Settings > Fleet Role = Controller, add a Neotec
@@ -264,4 +279,22 @@ somewhere before uninstalling and reset by hand if needed.
 ```bash
 python3 verify_tree.py           # structure, hooks, regressions
 python3 tests_offline/test_pure.py
+python3 scan_app.py neotec_hardening --fail-on High
 ```
+
+### Integration tests (real Frappe, v15 and v16)
+
+`neotec_hardening/tests/test_integration.py` sends real requests through Frappe's WSGI app:
+API-key callers vs guests, throttle and allowlist, blocked vs wrong-password responses,
+Permissions-Policy, junk X-Forwarded-For, trusted networks, spraying bans, telemetry cap,
+unknown-country role rules, logout from a banned IP, sign-in metadata, v16 posture, baseline
+on migrate, fleet signature. On a **test** site only (they change settings and site config):
+
+```bash
+bench --site test.localhost set-config allow_tests 1
+bench --site test.localhost run-tests --app neotec_hardening --module neotec_hardening.tests.test_integration
+```
+
+0.3.1 passed all 16 on Frappe 15.130.0 (Python 3.12) and 16.63.2 (Python 3.14), and added no
+failures to Frappe's own `test_auth` / `test_api` suites. `.github/workflows/ci.yml` runs the
+same on every push (not yet run on GitHub).

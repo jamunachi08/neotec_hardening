@@ -22,6 +22,7 @@
   "privileged_roles",
   "role_policies",
   "sec_spray",
+  "trusted_networks",
   "spray_failures",
   "spray_distinct_users",
   "cb_s1",
@@ -127,6 +128,12 @@
    "fieldname": "sec_spray",
    "fieldtype": "Section Break",
    "label": "Password Spraying and Travel"
+  },
+  {
+   "fieldname": "trusted_networks",
+   "fieldtype": "Small Text",
+   "label": "Trusted Networks (never banned)",
+   "description": "One IP or CIDR per line: office and branch egress addresses, VPN gateways. Never auto-banned, never counted for spraying, exempt from the guest throttle. Keep it short."
   },
   {
    "fieldname": "spray_failures",
@@ -323,7 +330,7 @@
  "owner": "Administrator",
  "modified_by": "Administrator",
  "creation": "2026-12-06 15:30:00.000000",
- "modified": "2026-12-06 15:30:00.000000",
+ "modified": "2026-12-08 10:30:00.000000",
  "docstatus": 0,
  "idx": 0,
  "states": [],

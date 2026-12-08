@@ -12,16 +12,25 @@ required_apps = ["frappe"]
 # ---------------------------------------------------------------------------
 # Request lifecycle
 # ---------------------------------------------------------------------------
-# before_request hooks run inside frappe.app.init_request(), after the session
-# is resolved, inside application()'s exception handling. A werkzeug
-# HTTPException raised here becomes a clean 404 / 403 / 429.
-#   1. security.before_request  -> 404 for /_test and *.map reaching Python (MUF-WA-002, 011)
-#   2. guard.before_request     -> guest per-IP throttle + guest API allowlist (MUF-WA-004/005/009)
-#   3. login_guard.before_request -> 403 for banned IPs (guests; signed-in users if configured)
-before_request = [
-	"neotec_hardening.security.before_request",
-	"neotec_hardening.login_guard.before_request",
-	"neotec_hardening.guard.before_request",
+# Order of a Frappe request (verified in v15 and v16 frappe/app.py):
+#   init_request() -> HTTPRequest()      cookie session resolved; PASSWORD SIGN-IN
+#                                         happens here (on_login / before_login)
+#                  -> before_request hooks
+#   validate_auth()                       API key / OAuth token checked, then auth_hooks
+#   handler                               the method or page runs
+#   after_request hooks
+#
+# before_request: only routes that need no user context.
+#   security.before_request -> 404 for /_test and *.map reaching Python (MUF-WA-002, 011)
+before_request = ["neotec_hardening.security.before_request"]
+
+# auth_hooks run inside validate_auth(), AFTER token authentication, so API-key
+# and OAuth integrations are seen as their user, never as guests.
+#   login_guard.after_auth -> 403 for banned IPs (guests; signed-in users if configured)
+#   guard.after_auth       -> guest per-IP throttle + guest API allowlist (MUF-WA-004/005/009)
+auth_hooks = [
+	"neotec_hardening.login_guard.after_auth",
+	"neotec_hardening.guard.after_auth",
 ]
 
 # after_request runs before frappe.app.process_response(), so headers that the

@@ -9,22 +9,39 @@ Addresses
 Only requests made as Guest are touched. Signed-in users, API-key and token
 callers are never throttled or blocked by this module.
 
+When it runs (0.3.1)
+    As an auth_hook. Frappe resolves cookie sessions in HTTPRequest() but checks
+    API keys / OAuth tokens only in validate_auth(), which runs AFTER every
+    before_request hook. Running here, after token authentication, is what keeps
+    integrations from being treated as guests. Verified against v15 and v16.
+
+What it does not cover
+    Password sign-in (/api/method/login) is processed inside HTTPRequest(),
+    before any hook, so this throttle cannot slow it down; "login" is excluded.
+    Password guessing is limited by Frappe's own lockout, which counts failures
+    per user AND per client IP (System Settings > Allow Consecutive Login
+    Attempts / Allow Login After Fail). The sign-in bucket here covers the
+    other guest auth endpoints: password reset, email-link, sign-up, LDAP/OAuth.
+
 site_config keys (all optional):
 
     neotec_guest_rate_mode    "enforce" (default) | "monitor" | "off"
     neotec_guest_rate_limit   {"per_minute": 300, "auth_per_minute": 30}
     neotec_guest_api_mode     "monitor" (default) | "enforce" | "off"
+    neotec_guest_stat_max_methods  distinct guest method names recorded per day
+                              before the rest are counted as "(other)" (default 300)
     neotec_guest_api_allow    list[str] extra allowed methods; an entry ending
                               in "." or "*" is a prefix, "resource:<DocType>"
                               allows guest REST reads of that DocType
     neotec_guest_error_scope  "guest" (default) | "all" | "off"
 
 Limits of an application-level throttle on Frappe Cloud
-    * The client IP is taken from frappe.local.request_ip, which Frappe reads
-      from the first X-Forwarded-For value. If the upstream proxy appends to a
-      client-supplied header instead of replacing it, an attacker can rotate
-      fake values and dodge per-IP counters. Verify this before relying on it
-      (see README, "Verify the client IP"). An edge/WAF limit is the durable fix.
+    * The client IP follows Settings > Client IP Source (geo.client_ip), with a
+      fallback when the chosen header holds junk. If the upstream proxy passes
+      client-supplied X-Forwarded-For values through, per-IP counters can still
+      be dodged by rotating fake values. Verify (README, "Which client IP to
+      trust"); an edge/WAF limit is the durable fix.
+    * Settings > Trusted Networks (office egress) are never throttled.
     * Throttled requests still reach a worker for a few milliseconds. This
       caps abuse of expensive endpoints; it does not absorb a flood.
 """
@@ -65,10 +82,15 @@ DEFAULT_GUEST_ALLOW = (
 	"neotec_hardening.",
 )
 
-# Methods that count against the stricter authentication bucket.
+# Processed by Frappe inside HTTPRequest(), before any hook: never throttled or
+# gated here (a 429 after the password check would only break a valid login).
+PRE_AUTH_METHODS = ("login",)
+
+# Guest auth endpoints that run as normal methods and use the stricter bucket.
 AUTH_METHODS = (
-	"login",
 	"frappe.www.login.",
+	"frappe.integrations.oauth2_logins.",
+	"frappe.integrations.doctype.ldap_settings.ldap_settings.login",
 	"frappe.core.doctype.user.user.reset_password",
 	"frappe.core.doctype.user.user.update_password",
 	"frappe.core.doctype.user.user.sign_up",
@@ -198,10 +220,21 @@ def _is_guest() -> bool:
 # ---------------------------------------------------------------------------
 
 
+def _max_names() -> int:
+	try:
+		return max(5, int(frappe.conf.get("neotec_guest_stat_max_methods") or 300))
+	except (TypeError, ValueError):
+		return 300
+
+
 def _record(name: str, field: str, ip: str):
 	try:
 		day = frappe.utils.today()
 		hkey, ipkey = _key("gm", day), _key("gmip", day)
+		# Cap distinct names per day: random method names must not grow Redis
+		# and the stats table without bound.
+		if not redis_cmd("hexists", ipkey, name) and int(redis_cmd("hlen", ipkey) or 0) >= _max_names():
+			name = "(other)"
 		redis_cmd("hincrby", hkey, f"{field}\t{name}", 1)
 		redis_cmd("hset", ipkey, name, (ip or "")[:64])
 		redis_cmd("expire", hkey, 3 * 86400)
@@ -211,11 +244,11 @@ def _record(name: str, field: str, ip: str):
 
 
 # ---------------------------------------------------------------------------
-# before_request
+# auth_hook (runs after cookie AND token authentication)
 # ---------------------------------------------------------------------------
 
 
-def before_request():
+def after_auth():
 	if frappe.conf.get("neotec_hardening_disabled"):
 		return
 	request = getattr(frappe.local, "request", None)
@@ -229,9 +262,17 @@ def before_request():
 
 	path = request.path or "/"
 	kind, name = classify_path(path)
-	ip = getattr(frappe.local, "request_ip", None) or request.remote_addr or "unknown"
+	cmd = (getattr(frappe.local, "form_dict", None) or {}).get("cmd")
+	if (kind == "method" and name in PRE_AUTH_METHODS) or cmd in PRE_AUTH_METHODS:
+		return
 
-	if rate_mode != MODE_OFF:
+	from neotec_hardening import geo
+	from neotec_hardening.settings import get_settings, line_list
+
+	ip = geo.client_ip() or "unknown"
+	trusted = ip != "unknown" and geo.ip_in_any(ip, line_list(get_settings().trusted_networks))
+
+	if rate_mode != MODE_OFF and not trusted:
 		_throttle(kind, name, ip, rate_mode)
 
 	if kind and api_mode != MODE_OFF:

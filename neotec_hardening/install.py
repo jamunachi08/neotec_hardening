@@ -11,14 +11,29 @@ Changes from 0.1.0
     * Every change is written to Neotec Hardening Log, so it can be reviewed
       and reverted.
 
+When it runs (0.3.1)
+    after_install                always.
+    after_migrate                only when BASELINE_VERSION is newer than the one
+                                 last applied on this site, so a deliberate change
+                                 (e.g. re-enabling guest uploads for a web form) is
+                                 not reverted on every deploy. Weakening a setting
+                                 still raises a "Security setting weakened" alert,
+                                 and the posture check shows it.
+
 site_config:
     "neotec_baseline": {"allow_consecutive_login_attempts": 3}   override a target
     "neotec_skip_baseline": 1                                      skip entirely
+    "neotec_baseline_enforce": 1                                   re-apply on every migrate
 """
 
 import json
 
 import frappe
+from frappe.utils import cint
+
+# Bump when SYSTEM_SETTINGS_BASELINE changes so existing sites pick it up once.
+BASELINE_VERSION = 2
+_VERSION_KEY = "neotec_hardening_baseline_version"
 
 # fieldname -> (target value, policy)
 #   "force"    always set to target
@@ -45,16 +60,20 @@ SYSTEM_SETTINGS_BASELINE = {
 
 
 def after_install():
-	_safe_apply("after_install")
+	_safe_apply("after_install", always=True)
 
 
 def after_migrate():
-	_safe_apply("after_migrate")
+	_safe_apply("after_migrate", always=bool(frappe.conf.get("neotec_baseline_enforce")))
 
 
-def _safe_apply(trigger):
+def _safe_apply(trigger, always=False):
 	try:
-		apply_baseline(trigger=trigger)
+		applied = cint(frappe.db.get_default(_VERSION_KEY) or 0)
+		if always or applied < BASELINE_VERSION:
+			apply_baseline(trigger=trigger)
+			frappe.db.set_default(_VERSION_KEY, str(BASELINE_VERSION))
+			frappe.db.commit()
 	except Exception:
 		# A hardening seeder must never block a deploy.
 		frappe.db.rollback()

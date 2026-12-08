@@ -77,13 +77,30 @@ def pick_ip(meta: dict, source: str) -> str:
 	return meta.get("frappe_ip") or (chain[0] if chain else "") or meta.get("remote_addr") or ""
 
 
+def resolve_ip(meta: dict, source: str):
+	"""Pure: (ip, fallback_used). Never returns junk.
+
+	If the configured source holds something that is not an IP address (for
+	example a forged X-Forwarded-For value), fall back to X-Real-IP, then the
+	forwarded chain from the proxy side (right to left), then the TCP peer.
+	A junk header therefore cannot produce an empty IP that skips bans.
+	"""
+	first = pick_ip(meta, source)
+	if is_valid_ip(first):
+		return first, False
+	chain = [p.strip() for p in (meta.get("x_forwarded_for") or "").split(",") if p.strip()]
+	for candidate in [meta.get("x_real_ip"), *reversed(chain), meta.get("remote_addr")]:
+		if candidate and is_valid_ip(candidate):
+			return candidate, True
+	return "", True
+
+
 def client_ip(source: str | None = None) -> str:
 	if source is None:
 		from neotec_hardening.settings import get_settings
 
 		source = get_settings().client_ip_source or "frappe"
-	ip = pick_ip(network_meta(), source)
-	return ip if is_valid_ip(ip) else ""
+	return resolve_ip(network_meta(), source)[0]
 
 
 def is_valid_ip(ip) -> bool:
@@ -262,6 +279,7 @@ def lookup(ip: str) -> dict:
 		pass
 
 	result = dict(EMPTY, geo_provider=provider)
+	found = False
 	try:
 		if provider == "ipinfo":
 			token = settings.get_password("ipinfo_token", raise_exception=False)
@@ -271,6 +289,7 @@ def lookup(ip: str) -> dict:
 				r = requests.get(f"https://ipinfo.io/{ip}/json", params={"token": token}, timeout=2)
 				if r.ok:
 					result = dict(parse_ipinfo(r.json()), geo_provider=provider)
+					found = True
 		else:
 			city_path, asn_path = _paths(settings)
 			city, asn = _reader(city_path), _reader(asn_path)
@@ -279,11 +298,14 @@ def lookup(ip: str) -> dict:
 					parse_mmdb(city.get(ip) if city else None, asn.get(ip) if asn else None),
 					geo_provider=provider,
 				)
+				found = True
 	except Exception:
 		frappe.logger("neotec_hardening").warning("geo lookup failed", exc_info=True)
 
 	try:
-		cache.set_value(key, result, expires_in_sec=GEO_CACHE_TTL)
+		# A miss caused by a missing database or a failed API call is cached for
+		# 10 minutes only, so the first download fixes lookups promptly.
+		cache.set_value(key, result, expires_in_sec=GEO_CACHE_TTL if found else 600)
 	except Exception:
 		pass
 	return result

@@ -16,6 +16,7 @@ site_config keys consumed (all optional):
     neotec_csp_extra                 dict[directive] = "extra sources"
     neotec_strip_headers             list[str] of response headers to remove
     neotec_coop                      1 -> add Cross-Origin-Opener-Policy: same-origin (default off)
+    neotec_permissions_policy        str, Permissions-Policy value ("" = no header)
     neotec_disable_guest_newsletter  1 -> guest subscribe returns 403
     neotec_newsletter_rate_limit     int, subscribes per IP per hour (default 3)
 
@@ -80,8 +81,13 @@ STATIC_HEADERS = {
 	"X-Content-Type-Options": "nosniff",
 	"X-Frame-Options": "SAMEORIGIN",
 	"Referrer-Policy": "strict-origin-when-cross-origin",
-	"Permissions-Policy": "geolocation=(), microphone=(), camera=(), payment=(), usb=()",
 }
+
+# Desk needs camera (Attach > Camera, barcode scanner), geolocation (Geolocation
+# fields, HR check-in) and possibly payment (gateways), so those are NOT denied.
+# Only hardware APIs that ERPNext does not use are switched off. Override with
+# site_config "neotec_permissions_policy" (an empty string sends no header).
+DEFAULT_PERMISSIONS_POLICY = "usb=(), serial=(), hid=(), midi=()"
 
 _MAP_SUFFIX = re.compile(r"\.map$", re.IGNORECASE)
 
@@ -177,6 +183,10 @@ def after_request(response=None, request=None):
 
 		for header, value in STATIC_HEADERS.items():
 			response.headers.setdefault(header, value)
+
+		policy = frappe.conf.get("neotec_permissions_policy", DEFAULT_PERMISSIONS_POLICY)
+		if policy:
+			response.headers.setdefault("Permissions-Policy", policy)
 
 		if frappe.conf.get("neotec_coop"):
 			response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")

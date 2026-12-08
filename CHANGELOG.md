@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.3.1 - 2026-12-08
+
+Fixes every item in the "Neotec Hardening 0.3.0: Review and Health Check" document.
+Each one was reproduced as a failing integration test on Frappe 15.130.0 and 16.63.2
+before the fix; all 16 integration tests now pass on both.
+
+### Fixed (review "fix before release")
+1. API-key and OAuth callers were treated as guests: the guest throttle, guest API
+   allowlist and IP-ban check now run as `auth_hooks` (after token authentication)
+   instead of `before_request`.
+2. The app no longer claims to throttle password sign-in, and no longer touches
+   `/api/method/login` (Frappe processes it before any hook). Posture, README and docs
+   now credit Frappe's own per-user and per-IP lockout. The sign-in bucket covers
+   password reset, email link, sign-up, LDAP and OAuth.
+3. Blocked sign-ins now return exactly Frappe's wrong-password response
+   (`Invalid login credentials`, untranslated, HTTP 401).
+4. Permissions-Policy no longer denies camera, geolocation, microphone or payment
+   (Desk camera capture, barcode scanner, geolocation fields). Default
+   `usb=(), serial=(), hid=(), midi=()`, configurable via `neotec_permissions_policy`.
+
+### Fixed (high priority)
+- **Trusted Networks** setting: office/branch egress is never auto-banned, never counted
+  for spraying and exempt from the guest throttle.
+- Junk X-Forwarded-For no longer yields an empty IP: fallback to X-Real-IP, the chain
+  right to left, then the TCP peer (`ip_fallback` flag). The guest throttle now follows
+  the Client IP Source setting.
+- Guest telemetry capped per day (`neotec_guest_stat_max_methods`, default 300).
+- Unknown country no longer blocks a role rule unless "When Country Is Unknown" = Block
+  (flag `geo_unknown`, alerted). Failed or database-less geo lookups are cached 10 minutes,
+  not 7 days.
+
+### Fixed (smaller)
+- Posture shows INFO (not applicable) for MUF-WA-005/007 where Newsletter is not in core (v16).
+- "Make files private" writes its revert log before moving files and after each file.
+- Logout no longer runs the login guard (Frappe calls `on_login` as Guest on logout).
+- `impersonated_by` is captured in `on_login`, while the impersonator still owns the session.
+- Posture BASE-FLEET warns when the fleet key is shared in bench Config; docs recommend
+  per-site keys.
+- The System Settings baseline re-applies on migrate only when its version changes
+  (`neotec_baseline_enforce: 1` restores the old behaviour). Upgrading from 0.3.0 applies
+  it once.
+
+### Added
+- Integration test suite (`neotec_hardening/tests/test_integration.py`) and GitHub Actions
+  workflow for Frappe v15 and v16.
+- `verify_tree.py` guards for every fix above.
+
 ## 0.3.0 - 2026-12-06
 
 ### Added

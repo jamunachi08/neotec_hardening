@@ -34,6 +34,7 @@ FINDING_TITLES = {
 	"BASE-LOGIN": "Login guard (location rules, spraying bans)",
 	"BASE-GEO": "Sign-in geolocation",
 	"BASE-ALERT": "Security alert delivery",
+	"BASE-FLEET": "Fleet endpoint key",
 }
 
 
@@ -105,8 +106,11 @@ def collect_posture():
 		_check(
 			"MUF-WA-004",
 			"WARN" if (rate_mode == MODE_ENFORCE and 0 < attempts <= 5 and not off) else "FAIL",
-			f"Login lockout after {attempts} attempts for {lockout}s. Guest throttle {rate_mode}: "
-			f"{cfg['per_minute']}/min per IP, sign-in {cfg['auth_per_minute']}/min per IP. "
+			f"Password sign-in: Frappe's own lockout after {attempts} consecutive failures for {lockout}s, "
+			"counted per user and per client IP (the app cannot throttle /api/method/login: Frappe "
+			f"processes it before any app hook). Other guest endpoints: app throttle {rate_mode}, "
+			f"{cfg['per_minute']}/min per IP; password reset / email link / sign-up "
+			f"{cfg['auth_per_minute']}/min per IP. "
 			f"Site compute budget (Frappe Cloud rate_limit): {json.dumps(budget) if budget else 'not set'}. "
 			"Per-IP limits at the proxy/WAF are still needed.",
 			owner="site + Frappe Cloud",
@@ -118,18 +122,25 @@ def collect_posture():
 	)
 	target = override[-1] if isinstance(override, list) else override
 	disabled_nl = bool(conf.get("neotec_disable_guest_newsletter"))
-	r.append(
-		_check(
-			"MUF-WA-005",
-			"PASS" if target and not off else "FAIL",
-			(
-				"Guest subscribe disabled (403)"
-				if disabled_nl
-				else f"subscribe -> {target}; "
-				f"{cint(conf.get('neotec_newsletter_rate_limit') or 3)}/hour per IP, double opt-in kept"
-			),
+	import importlib.util
+
+	try:
+		newsletter_in_core = (
+			importlib.util.find_spec("frappe.email.doctype.newsletter.newsletter") is not None
 		)
-	)
+	except ModuleNotFoundError:
+		newsletter_in_core = False
+	if not newsletter_in_core:
+		na = "Not applicable: this Frappe version has no Newsletter in core (the guest endpoint does not exist)"
+		r.append(_check("MUF-WA-005", "INFO", na, owner="-"))
+	else:
+		detail = (
+			"Guest subscribe disabled (403)"
+			if disabled_nl
+			else f"subscribe -> {target}; "
+			f"{cint(conf.get('neotec_newsletter_rate_limit') or 3)}/hour per IP, double opt-in kept"
+		)
+		r.append(_check("MUF-WA-005", "PASS" if target and not off else "FAIL", detail))
 
 	r.append(
 		_check(
@@ -140,13 +151,16 @@ def collect_posture():
 		)
 	)
 
-	r.append(
-		_check(
-			"MUF-WA-007",
-			"PASS" if target and not off else "FAIL",
-			"RFC 5321 length + syntax validation runs before the confirmation email is queued",
+	if newsletter_in_core:
+		r.append(
+			_check(
+				"MUF-WA-007",
+				"PASS" if target and not off else "FAIL",
+				"RFC 5321 length + syntax validation runs before the confirmation email is queued",
+			)
 		)
-	)
+	else:
+		r.append(_check("MUF-WA-007", "INFO", "Not applicable: no Newsletter in core", owner="-"))
 
 	r.append(
 		_check(
@@ -241,7 +255,28 @@ def collect_posture():
 			f"{'on' if cint(s.notify_system_managers) else 'off'}; minimum severity {s.alert_min_severity}",
 		)
 	)
+	r.append(_fleet_key_check(conf))
 	return r
+
+
+def _fleet_key_check(conf):
+	import os
+
+	if not conf.get("neotec_fleet_key"):
+		return _check("BASE-FLEET", "INFO", "No neotec_fleet_key: fleet endpoint is off (404)", owner="-")
+	try:
+		common = frappe.get_file_json(os.path.join(frappe.local.sites_path, "common_site_config.json"))
+	except Exception:
+		common = {}
+	if common.get("neotec_fleet_key"):
+		return _check(
+			"BASE-FLEET",
+			"WARN",
+			"Fleet key is set in bench Config, so every site on the bench shares it: one leaked key "
+			"lets anyone read every tenant's summary. Prefer a different key per site (Site Config) "
+			"and store it on that tenant's Neotec Fleet Tenant record.",
+		)
+	return _check("BASE-FLEET", "PASS", "Per-site fleet key", owner="site")
 
 
 @frappe.whitelist()

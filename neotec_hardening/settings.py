@@ -16,6 +16,7 @@ DEFAULTS = {
 	"denied_countries": "",
 	"unknown_country_action": "Allow",
 	"apply_bans_to_sessions": 0,
+	"trusted_networks": "",
 	"spray_failures": 20,
 	"spray_distinct_users": 5,
 	"spray_window_minutes": 15,

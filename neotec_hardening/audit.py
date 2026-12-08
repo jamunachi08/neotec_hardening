@@ -462,8 +462,6 @@ def make_files_private(doctypes, dry_run=1, include_images=0, limit=500):
 	skipped by default because they are often embedded in rich text, where the
 	old /files/ URL would break. Every change is logged so it can be reverted.
 	"""
-	from neotec_hardening.install import write_log
-
 	if isinstance(doctypes, str):
 		doctypes = json.loads(doctypes) if doctypes.startswith("[") else [doctypes]
 	bad = [d for d in doctypes if d in PUBLIC_OK_DOCTYPES]
@@ -487,22 +485,46 @@ def make_files_private(doctypes, dry_run=1, include_images=0, limit=500):
 	if cint(dry_run):
 		return {"dry_run": True, "count": len(files), "files": files[:100]}
 
+	# The log is written BEFORE any file moves and updated after each one, so a
+	# timeout or worker restart mid-batch still leaves a revertible record.
+	log_doc = None
+	if frappe.db.table_exists("Neotec Hardening Log"):
+		log_doc = frappe.get_doc(
+			{
+				"doctype": "Neotec Hardening Log",
+				"action": "Files made private",
+				"reference": ",".join(doctypes)[:140],
+				"payload": json.dumps(
+					{"status": "in progress", "planned": len(files), "done": [], "failed": []}
+				),
+			}
+		).insert(ignore_permissions=True)
+		frappe.db.commit()
+
 	done, failed = [], []
+
+	def _save_log(status):
+		if log_doc:
+			payload = {"status": status, "planned": len(files), "done": done, "failed": failed}
+			frappe.db.set_value(
+				"Neotec Hardening Log", log_doc.name, "payload", json.dumps(payload, indent=1)
+			)
+			frappe.db.commit()
+
 	for f in files:
 		try:
 			doc = frappe.get_doc("File", f.name)
 			doc.is_private = 1
 			doc.save(ignore_permissions=True)
+			frappe.db.commit()
 			done.append({"name": f.name, "old_url": f.file_url, "new_url": doc.file_url})
 		except Exception as e:
 			frappe.db.rollback()
 			failed.append({"name": f.name, "error": f"{type(e).__name__}: {e}"[:300]})
-		else:
-			frappe.db.commit()
+		_save_log("in progress")
 
-	log = write_log("Files made private", ",".join(doctypes)[:140], {"done": done, "failed": failed})
-	frappe.db.commit()
-	return {"dry_run": False, "count": len(done), "failed": failed, "log": log}
+	_save_log("complete")
+	return {"dry_run": False, "count": len(done), "failed": failed, "log": log_doc.name if log_doc else None}
 
 
 def revert_files_private(log_name):

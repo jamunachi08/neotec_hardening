@@ -50,9 +50,11 @@ REQUIRED_FILES = [
 
 # hook name -> dotted paths it must resolve to
 REQUIRED_HOOKS = {
-	"before_request": [
-		"neotec_hardening.security.before_request",
-		"neotec_hardening.guard.before_request",
+	"before_request": ["neotec_hardening.security.before_request"],
+	# Must run after token auth (review 0.3.0 item 1): never in before_request.
+	"auth_hooks": [
+		"neotec_hardening.login_guard.after_auth",
+		"neotec_hardening.guard.after_auth",
 	],
 	"after_request": ["neotec_hardening.security.after_request"],
 	"after_install": ["neotec_hardening.install.after_install"],
@@ -218,6 +220,19 @@ for jf in sorted(dt_root.glob("*/*.json")):
 	for f in _json.loads(jf.read_text(encoding="utf-8"))["fields"]:
 		if f["fieldtype"] == "Table" and f.get("options") not in doctype_names:
 			err(f"{jf.name}: Table field {f['fieldname']} points at unknown DocType {f.get('options')!r}")
+
+# --- 4c. regressions fixed in 0.3.1 must stay fixed --------------------------------
+for t in hooks.get("before_request") or []:
+	if t.startswith("neotec_hardening.guard.") or t.startswith("neotec_hardening.login_guard."):
+		err(f"hooks.py: {t} must be an auth_hook (before_request runs before API-key auth)")
+lg_consts = literal_assignments(load_module_ast(APP / "login_guard.py"))
+if lg_consts.get("GENERIC_FAIL") != "Invalid login credentials":
+	err("login_guard.py: GENERIC_FAIL must equal Frappe's wrong-password message 'Invalid login credentials'")
+if "login" in (literal_assignments(load_module_ast(APP / "guard.py")).get("AUTH_METHODS") or ()):
+	err("guard.py: 'login' must not be throttled (Frappe processes it before any hook)")
+for banned_feature in ("camera=()", "geolocation=()", "microphone=()", "payment=()"):
+	if banned_feature in str(sec_consts_early := literal_assignments(load_module_ast(APP / "security.py"))):
+		err(f"security.py: Permissions-Policy must not deny {banned_feature} (breaks Desk features)")
 
 # --- 4b. regressions fixed in 0.2.0 must stay fixed ----------------------------
 sec_consts = literal_assignments(load_module_ast(APP / "security.py"))

@@ -4,17 +4,20 @@ Where each check runs (verified against Frappe v15 and v16 source)
     before_login (v16 only)   before the password is checked: banned IPs and
                               blocked countries are refused without spending a
                               password check on them.
-    on_login (v15 + v16)      after password and 2FA, before the session exists:
+    on_login (v15 + v16)      after password and 2FA, before the session exists
+                              (skipped for Guest: logout calls it too):
                               bans, countries, role-based country / IP rules,
                               impossible travel. Raising here aborts the login.
     on_session_creation       successful sign-in -> Neotec Login Event.
     after_request             failed sign-ins -> Neotec Login Event, password
                               spraying counters, automatic IP bans.
-    before_request            banned IPs get 403 on guest requests (and on
-                              signed-in requests if Settings say so).
+    auth_hooks (after_auth)   banned IPs get 403 on guest requests (and on
+                              signed-in requests if Settings say so). Runs after
+                              token authentication, so integrations are not guests.
     on_logout                 sign-out event.
 
-Blocked sign-ins get the same "Invalid login" response as a wrong password.
+Blocked sign-ins get Frappe's exact wrong-password response ("Invalid login
+credentials", HTTP 401).
 A different message would tell an attacker the password was correct. The real
 reason is in the Login Event and the alert.
 
@@ -34,7 +37,9 @@ from frappe.utils import add_to_date, cint, get_datetime, now_datetime
 from neotec_hardening import geo, ua
 from neotec_hardening.settings import country_list, get_settings, guard_mode, line_list
 
-GENERIC_FAIL = "Invalid Login. Try again."
+# Frappe's own wrong-password message (LoginManager.fail, v15 and v16), untranslated
+# exactly as Frappe sends it. A blocked sign-in must look identical.
+GENERIC_FAIL = "Invalid login credentials"
 
 LOGIN_PATHS = ("/api/method/login", "/api/v1/method/login", "/api/v2/method/login")
 LOGIN_METHOD_PREFIXES = (
@@ -71,6 +76,8 @@ def login_method_label(name: str, form: dict) -> str:
 		return "Password + 2FA" if form.get("otp") else "Password"
 	if name.endswith("login_via_token") or name.endswith("login_via_key"):
 		return "Email link"
+	if name.endswith(".impersonate"):
+		return "Impersonation"
 	if name.startswith("frappe.integrations.oauth2_logins."):
 		return "OAuth: " + name.rsplit(".", 1)[-1].replace("login_via_", "")
 	return name or "Other"
@@ -80,8 +87,7 @@ def collect_context(user=None) -> dict:
 	"""Everything we know about this sign-in attempt. Never touches the password."""
 	s = get_settings()
 	meta = geo.network_meta()
-	ip = geo.pick_ip(meta, s.client_ip_source or "frappe")
-	ip = ip if geo.is_valid_ip(ip) else ""
+	ip, fallback = geo.resolve_ip(meta, s.client_ip_source or "frappe")
 	g = geo.lookup(ip) if ip else dict(geo.EMPTY)
 	agent = geo._header("User-Agent")[:500]
 	parsed = ua.parse(agent)
@@ -99,6 +105,7 @@ def collect_context(user=None) -> dict:
 		"referer": geo._header("Referer")[:300],
 		"login_method": login_method_label(name, form),
 		"network_meta": meta,
+		"ip_fallback": fallback,
 	}
 
 
@@ -163,9 +170,13 @@ def clear_ban_cache(*args, **kwargs):
 		pass
 
 
+def is_trusted(ip: str) -> bool:
+	return bool(ip) and geo.ip_in_any(ip, line_list(get_settings().trusted_networks))
+
+
 def banned(ip: str):
-	"""Return the ban record name if the IP is banned."""
-	if not ip:
+	"""Return the ban record name if the IP is banned. Trusted networks never are."""
+	if not ip or is_trusted(ip):
 		return None
 	now = now_datetime()
 	for name, net, expires in _active_bans():
@@ -187,6 +198,9 @@ def evaluate(ctx: dict, user: str | None):
 	"""All rules. Returns (block_reasons, risk_flags)."""
 	s = get_settings()
 	reasons, flags = [], []
+	if ctx.get("ip_fallback"):
+		flags.append("ip_fallback")
+	unknown_action = s.unknown_country_action or "Allow"
 
 	if ban := banned(ctx["ip"]):
 		reasons.append(f"IP banned ({ban})")
@@ -196,7 +210,7 @@ def evaluate(ctx: dict, user: str | None):
 		ctx.get("country_code") or "",
 		country_list(s.allowed_countries),
 		country_list(s.denied_countries),
-		s.unknown_country_action or "Allow",
+		unknown_action,
 	):
 		reasons.append(r)
 		flags.append("blocked_country")
@@ -239,8 +253,16 @@ def evaluate(ctx: dict, user: str | None):
 		if pol.role not in roles:
 			continue
 		allowed = country_list(pol.allowed_countries)
-		if allowed and ctx.get("country_code") not in allowed:
-			reasons.append(f"role {pol.role}: country {ctx.get('country_code') or 'unknown'} not allowed")
+		cc = ctx.get("country_code") or ""
+		if allowed and not cc:
+			# Unknown country (private IP, missing geo database, failed lookup):
+			# follow Settings > When Country Is Unknown instead of failing closed.
+			if unknown_action == "Block":
+				reasons.append(f"role {pol.role}: country unknown")
+			elif "geo_unknown" not in flags:
+				flags.append("geo_unknown")
+		elif allowed and cc not in allowed:
+			reasons.append(f"role {pol.role}: country {cc} not allowed")
 		cidrs = line_list(pol.allowed_cidrs)
 		if cidrs and not geo.ip_in_any(ctx["ip"], cidrs):
 			reasons.append(f"role {pol.role}: IP {ctx['ip'] or 'unknown'} outside allowed networks")
@@ -344,7 +366,7 @@ def _alert_for(ctx, event, reasons, flags):
 			dedupe=f"block|{ctx.get('user')}|{ctx.get('ip')}",
 		)
 		return
-	interesting = {"impossible_travel", "new_country"} & set(flags)
+	interesting = {"impossible_travel", "new_country", "geo_unknown"} & set(flags)
 	if "privileged" in flags:
 		interesting |= {"new_device"} & set(flags)
 	if interesting:
@@ -361,8 +383,8 @@ def _alert_for(ctx, event, reasons, flags):
 
 
 def _deny():
-	frappe.local.response["message"] = _(GENERIC_FAIL)
-	raise frappe.AuthenticationError(_(GENERIC_FAIL))
+	frappe.local.response["message"] = GENERIC_FAIL
+	raise frappe.AuthenticationError
 
 
 # ---------------------------------------------------------------------------
@@ -416,7 +438,14 @@ def on_login(login_manager=None):
 	if mode == "Off":
 		return
 	user = getattr(login_manager, "user", None) or (frappe.local.form_dict or {}).get("usr")
+	if not user or user == "Guest":
+		# Logout calls login_as("Guest") -> on_login; never block a sign-out.
+		return
 	ctx = collect_context(user)
+	current = getattr(getattr(frappe.local, "session", None), "user", None)
+	if current and current not in ("Guest", user):
+		# impersonate(): on_login runs while the impersonator still owns the session.
+		ctx["impersonated_by"] = current
 	reasons, flags = evaluate(ctx, user)
 	frappe.local.neotec_login_ctx = (ctx, flags, reasons)
 	if reasons and mode == "Enforce":
@@ -442,11 +471,7 @@ def on_session_creation(login_manager=None):
 		two_fa = 0
 	event = "Would Block" if reasons else "Login Success"
 	reason = "; ".join(reasons)
-	impersonator = ""
-	try:
-		impersonator = frappe.local.session_obj.data.data.get("impersonated_by") or ""
-	except Exception:
-		pass
+	impersonator = ctx.get("impersonated_by") or ""
 	write_event(
 		event, ctx, reason, flags, two_factor=two_fa, session_ref=_session_ref(), impersonated_by=impersonator
 	)
@@ -472,8 +497,11 @@ def on_logout(login_manager=None):
 
 
 @_fail_open
-def before_request():
-	"""Refuse guest requests from banned IPs (and signed-in ones if configured)."""
+def after_auth():
+	"""auth_hook: refuse guest requests from banned IPs (and signed-in ones if configured).
+
+	Runs after cookie and token authentication, so API-key integrations are
+	seen as their user, not as guests (see guard.py)."""
 	if guard_mode() != "Enforce":
 		return
 	req = getattr(frappe.local, "request", None)
@@ -540,7 +568,7 @@ def spray_check(ctx) -> bool:
 	from neotec_hardening.guard import _key, redis_cmd
 
 	ip = ctx.get("ip")
-	if not ip:
+	if not ip or is_trusted(ip):
 		return False
 	s = get_settings()
 	window = max(1, cint(s.spray_window_minutes or 15)) * 60
@@ -567,6 +595,8 @@ def auto_ban(ip, reason, ctx=None):
 	s = get_settings()
 	mode = guard_mode()
 	hours = cint(s.auto_ban_hours or 24)
+	if is_trusted(ip):
+		return
 	if mode == "Enforce":
 		frappe.get_doc(
 			{

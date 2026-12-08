@@ -1,0 +1,94 @@
+name: CI
+
+# Runs the offline checks and the integration tests on real Frappe v15 and v16.
+# The integration suite (neotec_hardening/tests/test_integration.py) passed on
+# Frappe 15.130.0 and 16.63.2 when this workflow was written; the workflow
+# itself has not yet run on GitHub, so check the first run.
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install ruff
+      - run: python3 verify_tree.py
+      - run: python3 tests_offline/test_pure.py
+      - run: ruff check . && ruff format --check .
+      - run: python3 scan_app.py neotec_hardening --fail-on High
+
+  integration:
+    needs: offline
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - frappe: version-15
+            python: "3.12"
+            node: "18"
+          - frappe: version-16
+            python: "3.14"
+            node: "24"
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=2s --health-retries=20
+      redis-cache:
+        image: redis:7
+        ports: ["13000:6379"]
+      redis-queue:
+        image: redis:7
+        ports: ["11000:6379"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: app
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install bench
+        run: pip install frappe-bench
+      - name: MariaDB charset
+        run: |
+          mysql -h 127.0.0.1 -uroot -proot -e "SET GLOBAL character_set_server = 'utf8mb4'; SET GLOBAL collation_server = 'utf8mb4_unicode_ci';"
+      - name: Init bench (${{ matrix.frappe }})
+        run: |
+          bench init ~/bench --frappe-branch ${{ matrix.frappe }} --python "$(which python)" \
+            --skip-assets --skip-redis-config-generation --no-backups
+          cd ~/bench
+          bench set-config -g redis_cache redis://127.0.0.1:13000
+          bench set-config -g redis_queue redis://127.0.0.1:11000
+          bench set-config -g redis_socketio redis://127.0.0.1:13000
+          bench set-config -g db_host 127.0.0.1
+      - name: Install app and create site
+        run: |
+          cd ~/bench
+          bench get-app "$GITHUB_WORKSPACE/app" --skip-assets
+          bench new-site test.localhost --db-root-username root --db-root-password root \
+            --admin-password admin --mariadb-user-host-login-scope='%'
+          bench --site test.localhost install-app neotec_hardening
+          bench --site test.localhost set-config allow_tests 1
+      - name: Integration tests
+        run: |
+          cd ~/bench
+          bench --site test.localhost run-tests --app neotec_hardening \
+            --module neotec_hardening.tests.test_integration
